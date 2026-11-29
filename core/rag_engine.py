@@ -10,6 +10,7 @@ import re
 import json
 import sqlite3
 import logging
+import hashlib
 import numpy as np
 from typing import List, Dict, Any, Optional
 
@@ -102,7 +103,9 @@ class LocalRAGEngine:
 
     @staticmethod
     def _dummy_embedding(text: str) -> List[float]:
-        rng = np.random.default_rng(abs(hash(text)) % (2 ** 32))
+        # md5 вместо hash(): hash() в Python солёный (PYTHONHASHSEED) и нестабилен между запусками
+        seed = int.from_bytes(hashlib.md5(text.encode("utf-8")).digest()[:4], "little")
+        rng = np.random.default_rng(seed)
         vec = rng.standard_normal(1024).astype(np.float32)
         return (vec / np.linalg.norm(vec)).tolist()
 
@@ -120,16 +123,14 @@ class LocalRAGEngine:
         """
         raw_text = " ".join([line.get("text", "") for line in raw_lines])
         vin = extracted_data.get("vin")
-        search_text = (
-            f"Документ {doc_id}. "
-            f"Тип: {extracted_data.get('document_type')}. "
-            f"VIN: {vin}. "
-            f"Госномер: {extracted_data.get('plate_number')}. "
-            f"Модель: {extracted_data.get('vehicle_model')}. "
-            f"Год: {extracted_data.get('manufacture_year')}. "
-            f"Собственник: {extracted_data.get('owner_name')}. "
-            f"Текст: {raw_text}"
-        )
+
+        # Универсальный search_text: включает все непустые поля (не зависит от типа схемы)
+        parts = [f"Документ {doc_id}"]
+        for k, v in extracted_data.items():
+            if v not in (None, "", []):
+                parts.append(f"{k}: {v}")
+        parts.append(f"Текст: {raw_text}")
+        search_text = ". ".join(parts)
 
         embedding = self._get_embedding(search_text)
         blob = np.array(embedding, dtype=np.float32).tobytes()

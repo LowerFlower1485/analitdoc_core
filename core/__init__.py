@@ -19,12 +19,15 @@ logging.basicConfig(
 from .ocr_engine import OCREngine
 from .extractor import (
     FieldExtractor,
-    VehicleDocumentSchema,
+    BaseVehicleSchema,
+    STSSchema,
+    PTSSchema,
+    EPTSSchema,
     normalize_vin,
     find_vin_in_lines,
     compute_confidence_score,
     parse_epts_fastpath,
-    is_epts_vypiska,
+    detect_document_type,
 )
 from .rag_engine import LocalRAGEngine
 from .pipeline import DocumentPipeline
@@ -32,12 +35,15 @@ from .pipeline import DocumentPipeline
 __all__ = [
     "OCREngine",
     "FieldExtractor",
-    "VehicleDocumentSchema",
+    "BaseVehicleSchema",
+    "STSSchema",
+    "PTSSchema",
+    "EPTSSchema",
     "normalize_vin",
     "find_vin_in_lines",
     "compute_confidence_score",
     "parse_epts_fastpath",
-    "is_epts_vypiska",
+    "detect_document_type",
     "LocalRAGEngine",
     "DocumentPipeline",
 ]

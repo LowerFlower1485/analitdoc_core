@@ -17,7 +17,7 @@
 ## Модули (`core/`)
 
 - `ocr_engine.py` — `OCREngine`: предобработка (ресайз, CLAHE, подавление синего канала), OCR, группировка строк.
-- `extractor.py` — `FieldExtractor` + `VehicleDocumentSchema`: извлечение полей (VIN, госномер, модель, собственник…), `confidence_score`.
+- `extractor.py` — `FieldExtractor` + схемы по типу документа (`STSSchema`/`PTSSchema`/`EPTSSchema`): извлечение полей, `confidence_score`, fast-path парсер выписок ЭПТС.
 - `rag_engine.py` — `LocalRAGEngine`: SQLite-хранилище, дедупликация по VIN/хэшу, гибридный поиск.
 - `pipeline.py` — `DocumentPipeline`: оркестратор `process_document()`.
 
