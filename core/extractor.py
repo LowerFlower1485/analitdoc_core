@@ -13,7 +13,7 @@ import json
 import logging
 import re
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 try:
     import ollama
@@ -37,6 +37,8 @@ _VIN_TRANSLIT = str.maketrans({
 # ---------------------------------------------------------------------------
 class BaseVehicleSchema(BaseModel):
     """Общие поля автомобильных документов (ПТС/СТС/ЭПТС)."""
+    model_config = ConfigDict(allow_inf_nan=False)
+
     vin: Optional[str] = Field(default=None, description="VIN номер (17 символов, латиница и цифры)")
     vehicle_model: Optional[str] = Field(default=None, description="Марка и модель транспортного средства")
     manufacture_year: Optional[int] = Field(default=None, description="Год выпуска/изготовления")
@@ -56,7 +58,7 @@ class BaseVehicleSchema(BaseModel):
     @field_validator("vin", mode="before")
     @classmethod
     def _normalize_vin(cls, v):
-        return normalize_vin(v)
+        return normalize_vin(v) if isinstance(v, str) else v
 
 
 class STSSchema(BaseVehicleSchema):
@@ -100,30 +102,6 @@ class EPTSSchema(BaseVehicleSchema):
 # ---------------------------------------------------------------------------
 # Утилиты
 # ---------------------------------------------------------------------------
-def _json_type(prop: Dict[str, Any]) -> str:
-    """JSON-тип свойства схемы (учитывая anyOf [T, null])."""
-    if "anyOf" in prop:
-        for sub in prop["anyOf"]:
-            if sub.get("type") != "null":
-                return sub.get("type")
-    return prop.get("type", "string")
-
-
-def _flat_json_schema(schema_cls) -> Dict[str, Any]:
-    """
-    Плоская упрощённая JSON-схема (без anyOf/null/$defs).
-    Небольшие локальные LLM воспринимают её надёжнее, чем Pydantic-схему по умолчанию.
-    """
-    raw = schema_cls.model_json_schema()
-    properties = {}
-    for name, prop in raw.get("properties", {}).items():
-        p = {"type": _json_type(prop)}
-        if prop.get("description"):
-            p["description"] = prop["description"]
-        properties[name] = p
-    return {"type": "object", "properties": properties, "required": list(properties)}
-
-
 def normalize_vin(value: Optional[str]) -> Optional[str]:
     """Исправляет типичные опечатки OCR в VIN: кириллица -> латиница, upper, без пробелов."""
     if not value:
@@ -134,16 +112,12 @@ def normalize_vin(value: Optional[str]) -> Optional[str]:
 
 
 def _looks_like_vin(token: str) -> bool:
-    if len(token) != 17:
-        return False
-    if not token.isalnum():
-        return False
-    if any(c in token for c in "IOQ"):  # запрещённые в ISO 3779 символы
+    if not re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", token):
         return False
     return any(c.isalpha() for c in token) and any(c.isdigit() for c in token)
 
 
-def _valid_vin(value: Optional[str]) -> bool:
+def is_valid_vin(value: Optional[str]) -> bool:
     return bool(value) and _looks_like_vin(normalize_vin(value) or "")
 
 
@@ -197,7 +171,7 @@ def detect_document_type(lines: List[str]) -> str:
 # Быстрый детерминированный парсер выписок ЭПТС (fast-path, без LLM)
 # ---------------------------------------------------------------------------
 def _normalize_key(s: str) -> str:
-    return re.sub(r"[^A-Za-zА-Яа-я0-9]", "", str(s).upper())
+    return re.sub(r"[^A-ZА-Я0-9]", "", str(s).upper().replace("Ё", "Е"))
 
 
 # Нормализованные подписи полей -> имя поля схемы ЭПТС
@@ -216,6 +190,7 @@ _EPTS_LABELS = {
     "engine_volume_cm3": ["РАБОЧИЙОБЪЕМ"],
     "power_kw": ["МАКСИМАЛЬНАЯМОЩНОСТЬ"],
     "status": ["СТАТУС"],
+    "statement_number": ["НОМЕРВЫПИСКИ"],
     "issue_date": ["ДАТАОФОРМЛЕНИЯ"],
     "statement_date": ["ДАТАИВРЕМЯФОРМИРОВАНИЯ"],
 }
@@ -315,7 +290,7 @@ def compute_confidence_score(ocr_lines: List[Dict[str, Any]], fields: Dict[str, 
         sum(l.get("confidence", 0.0) for l in ocr_lines) / len(ocr_lines)
         if ocr_lines else 0.0
     )
-    vin_ok = 1.0 if _valid_vin(fields.get("vin")) else 0.0
+    vin_ok = 1.0 if is_valid_vin(fields.get("vin")) else 0.0
     significant = [k for k in fields if k != "document_type"]
     filled = sum(1 for k in significant if fields.get(k) not in (None, "", []))
     ratio = (vin_ok + (filled / len(significant) if significant else 0.0)) / 2.0
@@ -326,13 +301,15 @@ def compute_confidence_score(ocr_lines: List[Dict[str, Any]], fields: Dict[str, 
 # ---------------------------------------------------------------------------
 # Извлечение
 # ---------------------------------------------------------------------------
-_SCHEMA_BY_TYPE = {"СТС": STSSchema, "ПТС": PTSSchema, "ЭПТС": EPTSSchema}
+DOCUMENT_SCHEMAS = {"ПТС": PTSSchema, "СТС": STSSchema, "ЭПТС": EPTSSchema}
 
 
 class FieldExtractor:
-    def __init__(self, model_name: str = "qwen2.5:7b"):
+    def __init__(self, model_name: str = "qwen2.5:7b", *, allow_fallback: bool = True):
         self.model_name = model_name
-        self._ensure_model()
+        self.allow_fallback = allow_fallback
+        if allow_fallback:
+            self._ensure_model()
 
     def _ensure_model(self):
         """Автоматически выбирает доступную модель qwen2.5 из ollama.list()."""
@@ -391,6 +368,8 @@ class FieldExtractor:
         self,
         ocr_lines: List[Dict[str, Any]],
         grouped_lines: Optional[List[str]] = None,
+        *,
+        document_type: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Извлекает структурированные поля по схеме, соответствующей типу документа:
@@ -399,7 +378,9 @@ class FieldExtractor:
         3) детерминированный поиск VIN в OCR.
         """
         context = grouped_lines if grouped_lines is not None else [l.get("text", "") for l in ocr_lines]
-        doc_type = detect_document_type(context)
+        if document_type is not None and document_type not in DOCUMENT_SCHEMAS:
+            raise ValueError(f"Неизвестный тип документа: {document_type}")
+        doc_type = document_type or detect_document_type(context)
         raw_text = "\n".join(context)
 
         # 1) Fast-path для выписок ЭПТС
@@ -409,10 +390,12 @@ class FieldExtractor:
             logger.info("Fast-path: выписка ЭПТС извлечена детерминированным парсером (без LLM).")
             return self._postprocess(data, context)
 
-        schema_cls = _SCHEMA_BY_TYPE.get(doc_type, BaseVehicleSchema)
+        schema_cls = DOCUMENT_SCHEMAS.get(doc_type, BaseVehicleSchema)
 
         # 2) Локальная LLM по схеме нужного типа
         if ollama is None:
+            if not self.allow_fallback:
+                raise RuntimeError("Для извлечения полей ПТС и СТС нужен Ollama.")
             data = self._dummy_fields(doc_type)
         else:
             data = self._extract_local(raw_text, schema_cls, doc_type)
@@ -422,17 +405,16 @@ class FieldExtractor:
 
     def _postprocess(self, data: Dict[str, Any], context: List[str]) -> Dict[str, Any]:
         """Детерминированный fallback VIN из OCR + очистка chassis_number."""
-        if not _valid_vin(data.get("vin")):
+        if not is_valid_vin(data.get("vin")):
             recovered = find_vin_in_lines(context)
             if recovered:
                 data["vin"] = recovered
-                logger.info(f"VIN восстановлен из OCR: {recovered}")
+                logger.info("VIN восстановлен из OCR.")
         if data.get("vin") and data.get("chassis_number") == data.get("vin"):
             data["chassis_number"] = None
         return data
 
     def _extract_local(self, raw_text: str, schema_cls, doc_type: str) -> Dict[str, Any]:
-        schema_json = _flat_json_schema(schema_cls)
         prompt = f"Распознанный текст документа:\n{raw_text}\n\nИзвлеки структурированные данные:"
         try:
             response = ollama.chat(
@@ -441,7 +423,7 @@ class FieldExtractor:
                     {"role": "system", "content": self._system_prompt(doc_type)},
                     {"role": "user", "content": prompt},
                 ],
-                format=schema_json,
+                format=schema_cls.model_json_schema(),
                 options={"temperature": 0.0},
                 keep_alive="30m",
             )
@@ -453,6 +435,10 @@ class FieldExtractor:
             }
             return schema_cls(**parsed).model_dump()
         except Exception as e:
+            if not self.allow_fallback:
+                raise RuntimeError(
+                    f"Не удалось извлечь поля. Проверьте, что Ollama запущен и модель {self.model_name} доступна."
+                ) from e
             logger.error(f"Ошибка при извлечении полей через Ollama: {e}")
             return schema_cls().model_dump()
 

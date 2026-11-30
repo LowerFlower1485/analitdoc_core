@@ -39,6 +39,8 @@ class OCREngine:
         det_model: str = "mobile",  # "mobile" (быстро) или "server" (точно)
         max_side: int = 1800,
         blue_suppression: float = 0.6,
+        *,
+        allow_fallback: bool = True,
     ):
         """
         :param lang: язык распознавания.
@@ -52,9 +54,12 @@ class OCREngine:
         self.det_model = det_model
         self.max_side = max_side
         self.blue_suppression = blue_suppression
+        self.allow_fallback = allow_fallback
         self.ocr = None
         self.ocr_version = self._detect_version()
         self._init_ocr()
+        if self.ocr is None and not self.allow_fallback:
+            raise RuntimeError("PaddleOCR недоступен. Проверьте зависимости и модели OCR.")
 
     @staticmethod
     def _detect_version() -> int:
@@ -64,7 +69,8 @@ class OCREngine:
 
     def _init_ocr(self):
         if PaddleOCR is None:
-            logger.warning("PaddleOCR не установлен. Будет использоваться фиктивный OCR-движок.")
+            if self.allow_fallback:
+                logger.warning("PaddleOCR не установлен. Будет использоваться фиктивный OCR-движок.")
             return
 
         det_name = _SERVER_DET if self.det_model == "server" else _DEFAULT_DET
@@ -147,6 +153,8 @@ class OCREngine:
                 return self._extract_v3(image_path)
             return self._extract_v2(image_path)  # pragma: no cover
         except Exception as e:
+            if not self.allow_fallback:
+                raise RuntimeError("Не удалось распознать изображение через PaddleOCR.") from e
             logger.error(f"Ошибка при выполнении OCR: {e}")
             return []
 
@@ -156,6 +164,8 @@ class OCREngine:
             img = cv2.imread(image_path)
             if img is not None:
                 input_data = self._preprocess(img)
+            elif not self.allow_fallback:
+                return []
 
         results = []
         pred = self.ocr.predict(input=input_data)
@@ -163,14 +173,16 @@ class OCREngine:
             return results
 
         page = pred[0]
-        texts = page.get("rec_texts", []) or []
-        scores = page.get("rec_scores", []) or []
+        texts = page.get("rec_texts")
+        if texts is None:
+            return results
+        scores = page.get("rec_scores")
         boxes = page.get("rec_boxes", None)
-        polys = page.get("rec_polys", []) or []
+        polys = page.get("rec_polys")
 
         for i, text in enumerate(texts):
             box = self._to_bbox(boxes, polys, i)
-            conf = float(scores[i]) if i < len(scores) else 0.0
+            conf = float(scores[i]) if scores is not None and i < len(scores) else 0.0
             results.append({
                 "text": str(text).strip(),
                 "confidence": round(conf, 3),
@@ -187,7 +199,7 @@ class OCREngine:
                     return [int(float(v)) for v in row]
             except (IndexError, TypeError):
                 pass
-        if idx < len(polys):
+        if polys is not None and idx < len(polys):
             poly = polys[idx]
             xs = [float(p[0]) for p in poly]
             ys = [float(p[1]) for p in poly]

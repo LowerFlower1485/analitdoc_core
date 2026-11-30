@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AnalitDoc — документы ТС</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Документы транспортного средства</h1>
+    <section>
+      <h2>Скан документа</h2>
+      <form id="scan-form" class="grid">
+        <label>Тип документа
+          <select name="document_type" required>
+            <option value="" disabled selected>Выберите тип</option>
+            <option>ПТС</option>
+            <option>СТС</option>
+            <option value="ЭПТС">Выписка из ЭПТС</option>
+          </select>
+        </label>
+        <label>Изображение JPG или PNG, до 12 МБ
+          <input type="file" name="scan" accept="image/jpeg,image/png" required>
+        </label>
+        <button type="submit">Распознать</button>
+      </form>
+      <p id="scan-status" role="status"></p>
+    </section>
+
+    <section id="review" hidden>
+      <h2 id="review-heading" tabindex="-1">Проверка полей</h2>
+      <p>Сверьте поля со сканом. При необходимости внесите исправления.</p>
+      <img id="scan-preview" alt="Загруженный скан документа">
+      <form id="review-form">
+        <div class="grid" id="review-fields"></div>
+        <button type="submit">Подтвердить и проверить допуск</button>
+      </form>
+      <p id="review-status" role="status"></p>
+    </section>
+
+    <section id="result" hidden>
+      <h2 id="result-heading" tabindex="-1">Допуск к рейсу</h2>
+      <p id="admission"></p>
+      <button type="button" id="download-json">Скачать JSON документа</button>
+      <div id="waybill" hidden>
+        <h3 id="waybill-number"></h3>
+        <p id="route-endpoints"></p>
+        <button type="button" id="track">Начать отслеживание</button>
+        <canvas id="route" width="720" height="330" role="img"
+                aria-label="Схема маршрута с отметкой текущего местоположения"></canvas>
+        <p id="tracking-status" role="status"></p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
