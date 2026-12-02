@@ -182,6 +182,17 @@ def detect_document_type(lines: List[str]) -> str:
     return "Неизвестно"
 
 
+def detect_page_side(lines: List[str]) -> str:
+    """Сторона СТС по тексту одного файла: 'front' (есть заголовок «Свидетельство о регистрации»),
+    'back' (заголовка нет, но есть блок владельца/отметок) или 'unknown'."""
+    text = _normalize_key(" ".join(lines))
+    if "СВИДЕТЕЛЬСТВООРЕГИСТРАЦИИ" in text:
+        return "front"
+    if any(marker in text for marker in ("СОБСТВЕННИК", "ОСОБЫЕОТМЕТКИ", "ВЛАДЕЛЕЦ")):
+        return "back"
+    return "unknown"
+
+
 # ---------------------------------------------------------------------------
 # Быстрый детерминированный парсер выписок ЭПТС (fast-path, без LLM)
 # ---------------------------------------------------------------------------
@@ -311,16 +322,17 @@ def compute_confidence_score(ocr_lines: List[Dict[str, Any]], fields: Dict[str, 
     """
     Оценка уверенности итогового извлечения: 50% — средний confidence OCR,
     50% — доля заполненных значимых полей + валидность VIN.
+    Если движок не даёт оценок (vision-OCR: confidence=None), считается только вторая часть.
     """
-    avg_ocr = (
-        sum(l.get("confidence", 0.0) for l in ocr_lines) / len(ocr_lines)
-        if ocr_lines else 0.0
-    )
     vin_ok = 1.0 if is_valid_vin(fields.get("vin")) else 0.0
     significant = [k for k in fields if k != "document_type"]
     filled = sum(1 for k in significant if fields.get(k) not in (None, "", []))
     ratio = (vin_ok + (filled / len(significant) if significant else 0.0)) / 2.0
-    score = 0.5 * avg_ocr + 0.5 * ratio
+    scores = [l["confidence"] for l in ocr_lines if l.get("confidence") is not None]
+    if scores:
+        score = 0.5 * (sum(scores) / len(scores)) + 0.5 * ratio
+    else:
+        score = ratio if ocr_lines else 0.0
     return round(min(max(score, 0.0), 1.0), 3)
 
 

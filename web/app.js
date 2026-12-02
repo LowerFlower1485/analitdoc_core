@@ -9,7 +9,7 @@ const routeSelect = $('#route-select');
 
 let documentType;
 let draft;            // ответ recognize: поля, scan_sha256, confidence_score
-let previewUrl;
+let previewUrls = [];
 let currentVin;       // VIN открытого ТС
 let routes = [];      // маршруты из /api/vehicles/{vin}/routes
 let trail = [];       // точки, полученные от /status
@@ -61,11 +61,9 @@ $('#search-form').addEventListener('submit', async event => {
 function resetReview() {
   $('#review').hidden = true;
   showStatus($('#scan-status'), '');
-  if (previewUrl) {
-    URL.revokeObjectURL(previewUrl);
-    previewUrl = null;
-  }
-  preview.removeAttribute('src');
+  previewUrls.forEach(url => URL.revokeObjectURL(url));
+  previewUrls = [];
+  preview.replaceChildren();
 }
 
 function renderFields(fields, schema) {
@@ -120,9 +118,15 @@ scanForm.addEventListener('submit', async event => {
     draft = await request('/api/documents/recognize', {method: 'POST', body: formData});
     documentType = draft.document_type;
     renderFields(draft.fields, draft.field_schema);
-    previewUrl = URL.createObjectURL(formData.get('scan'));
-    preview.src = previewUrl;
-    showStatus($('#scan-status'), '');
+    for (const file of formData.getAll('scans')) {
+      const url = URL.createObjectURL(file);
+      previewUrls.push(url);
+      const image = document.createElement('img');
+      image.src = url;
+      image.alt = `Скан документа: ${file.name}`;
+      preview.append(image);
+    }
+    showStatus($('#scan-status'), draft.warnings.join(' '));
     $('#review').hidden = false;
     $('#review-heading').focus();
   } catch (error) {

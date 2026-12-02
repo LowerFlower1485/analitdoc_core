@@ -13,7 +13,7 @@ class ApiFlowTest(unittest.TestCase):
         return self.client.post(
             "/api/documents/recognize",
             data={"document_type": document_type},
-            files={"scan": ("scan.jpg", data or scan_bytes(), "image/jpeg")},
+            files=[("scans", ("scan.jpg", data or scan_bytes(), "image/jpeg"))],
         )
 
     def confirm(self, document_type, fields, scan_sha256=None):
@@ -27,7 +27,7 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(draft["fields"]["vin"], ALLOWED_VIN)
         pts_draft = self.client.post(
             "/api/documents/recognize", data={"document_type": "ПТС"},
-            files={"scan": ("s.jpg", scan_bytes(), "image/jpeg")}).json()
+            files=[("scans", ("s.jpg", scan_bytes(), "image/jpeg"))]).json()
         self.assertIn("owners_history", pts_draft["field_schema"])  # схема ПТС отличается от СТС
         self.assertNotIn("plate_number", pts_draft["field_schema"])
 
@@ -62,7 +62,8 @@ class ApiFlowTest(unittest.TestCase):
         wrong = self.recognize("ПТС").json()  # текст скана — свидетельство о регистрации (СТС)
         self.assertEqual(wrong["detected_document_type"], "СТС")
         self.assertIn("похож на СТС", wrong["warnings"][0])
-        self.assertEqual(self.recognize("СТС").json()["warnings"], [])
+        self.assertEqual(self.recognize("ПТС").json()["warnings"][1:], [])  # одно предупреждение — про тип
+        self.assertEqual(self.recognize("ЭПТС").json()["detected_document_type"], "СТС")
 
     def test_duplicate_scan_is_rejected(self):
         draft = self.recognize("СТС").json()

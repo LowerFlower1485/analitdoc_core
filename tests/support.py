@@ -32,14 +32,21 @@ class FakeClock:
 
 
 class FakeOCR:
-    def __init__(self, lines=None, delay_sec: float = 0.0):
+    """files_lines — строки для 1-го, 2-го… вызова extract_lines (по файлам); иначе всегда lines."""
+
+    def __init__(self, lines=None, delay_sec: float = 0.0, files_lines=None):
         self.lines = lines if lines is not None else []
+        self.files_lines = files_lines
         self.delay_sec = delay_sec
+        self.calls = 0
         self.group_lines = OCREngine.group_lines
 
     def extract_lines(self, path):
         if self.delay_sec:
             time.sleep(self.delay_sec)
+        self.calls += 1
+        if self.files_lines is not None:
+            return list(self.files_lines[self.calls - 1])
         return list(self.lines)
 
 
@@ -106,3 +113,18 @@ def tmp_dir():
 
 def scan_bytes() -> bytes:
     return SAMPLE_JPG.read_bytes()
+
+
+def second_scan_bytes() -> bytes:
+    """Другое изображение (отражённый sample.jpg): для тестов с двумя файлами."""
+    import cv2
+    ok, encoded = cv2.imencode(".jpg", cv2.flip(cv2.imread(str(SAMPLE_JPG)), 1))
+    assert ok
+    return encoded.tobytes()
+
+
+STS_BACK_LINES = [
+    {"text": "Собственник (владелец)", "confidence": 0.95, "bounding_box": [0, 0, 300, 20]},
+    {"text": "Иванов Иван Иванович", "confidence": 0.95, "bounding_box": [0, 30, 300, 50]},
+    {"text": "Особые отметки", "confidence": 0.95, "bounding_box": [0, 60, 300, 80]},
+]

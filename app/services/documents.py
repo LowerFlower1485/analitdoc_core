@@ -3,13 +3,13 @@ import hashlib
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from pydantic import ValidationError
 
 from app.errors import Conflict, NotFound, PayloadTooLarge, UnsupportedFormat, ValidationFailed
-from app.services.recognition import RecognitionService
+from app.services.recognition import RecognitionService, ScanInput
 from app.services.vehicle_info import public_document
 from app.storage.documents import DocumentRepository, DuplicateScanError, StoredDocument
 from core import DOCUMENT_SCHEMAS, LLMError, OllamaLLM, is_valid_vin
@@ -23,6 +23,17 @@ def detect_suffix(data: bytes) -> str:
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return ".png"
     raise UnsupportedFormat("Загрузите изображение в формате JPG или PNG.")
+
+
+# Сколько файлов принимает recognize для каждого типа (по умолчанию — один). СТС: лицевая сторона и оборот.
+MAX_SCANS = {"СТС": 2}
+
+
+def scans_hash(hashes: List[str]) -> str:
+    """Хеш набора файлов для дедупликации. Один файл — его собственный sha256; несколько — не зависит от порядка."""
+    if len(hashes) == 1:
+        return hashes[0]
+    return hashlib.sha256("\n".join(sorted(hashes)).encode()).hexdigest()
 
 
 def build_search_text(doc_id: str, document_type: str, fields: Dict[str, Any]) -> str:
@@ -42,24 +53,49 @@ class DocumentService:
         self.max_upload_bytes = max_upload_bytes
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
-    def recognize(self, data: bytes, document_type: str) -> Dict[str, Any]:
-        if len(data) > self.max_upload_bytes:
-            raise PayloadTooLarge(f"Размер скана должен быть не больше {self.max_upload_bytes // (1024 * 1024)} МБ.")
-        suffix = detect_suffix(data)
-        result = self.recognition.recognize(data, suffix, document_type)
+    @staticmethod
+    def check_files_count(document_type: str, count: int) -> None:
+        limit = MAX_SCANS.get(document_type, 1)
+        if count < 1:
+            raise ValidationFailed("Загрузите файл скана.")
+        if count > limit:
+            raise ValidationFailed(
+                f"Для типа {document_type} можно загрузить не больше {limit} файл(ов), получено {count}.",
+                details={"max_files": limit, "received": count})
+
+    def recognize(self, files: List[Tuple[str, bytes]], document_type: str) -> Dict[str, Any]:
+        """files — список (имя файла, содержимое) в порядке загрузки."""
+        self.check_files_count(document_type, len(files))
+        hashes = [hashlib.sha256(data).hexdigest() for _, data in files]
+        if len(set(hashes)) != len(hashes):
+            raise ValidationFailed("Загружен один и тот же файл несколько раз. Загрузите разные стороны документа.")
+        scans = []
+        for name, data in files:
+            if len(data) > self.max_upload_bytes:
+                raise PayloadTooLarge(
+                    f"Размер файла {name} должен быть не больше {self.max_upload_bytes // (1024 * 1024)} МБ.")
+            scans.append(ScanInput(data, detect_suffix(data)))
+        result = self.recognition.recognize(scans, document_type)
         warnings = []
         if result.detected_document_type not in ("Неизвестно", document_type):
             warnings.append(f"Скан похож на {result.detected_document_type}, а выбран тип {document_type}. "
                             "Поля могут быть заполнены неверно.")
+        sides = [info.side for info in result.scans]
+        if len(sides) == 2 and sides[0] == sides[1] and sides[0] in ("front", "back"):
+            warnings.append("Оба файла похожи на одну и ту же сторону документа: "
+                            "проверьте, что загружены лицевая сторона и оборот.")
+        if document_type == "СТС" and len(files) == 1 and result.scans[0].pages == 1:
+            warnings.append("Загружен один файл СТС: поля с другой стороны документа останутся пустыми.")
         return {
             "document_type": document_type,
             "detected_document_type": result.detected_document_type,
-            "pages": result.pages,
+            "files": [{"index": i, "filename": name, "side": info.side, "pages": info.pages, "lines": info.lines}
+                      for i, ((name, _), info) in enumerate(zip(files, result.scans))],
             "warnings": warnings,
             "fields": result.fields,
             "field_schema": DOCUMENT_SCHEMAS[document_type].model_json_schema()["properties"],
             "confidence_score": result.confidence,
-            "scan_sha256": hashlib.sha256(data).hexdigest(),
+            "scan_sha256": scans_hash(hashes),
         }
 
     @staticmethod

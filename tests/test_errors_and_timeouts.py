@@ -13,7 +13,7 @@ class ErrorsTest(unittest.TestCase):
 
     def recognize(self, client, data=None, document_type="СТС"):
         return client.post("/api/documents/recognize", data={"document_type": document_type},
-                           files={"scan": ("s.jpg", data if data is not None else scan_bytes(), "image/jpeg")})
+                           files=[("scans", ("s.jpg", data if data is not None else scan_bytes(), "image/jpeg"))])
 
     def test_unsupported_format_and_too_large(self):
         client, _, _ = self.make()

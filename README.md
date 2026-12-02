@@ -22,6 +22,8 @@ python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 Интерфейс: <http://127.0.0.1:8000>. Swagger: <http://127.0.0.1:8000/docs>.
 Первое распознавание дольше остальных: PaddleOCR загружает модели при первом обращении.
 
+Второй OCR-движок, `ANALITDOC_OCR_ENGINE=vision`, не требует PaddleOCR: скан читает vision-модель из Ollama, а поля по-прежнему извлекает текстовая LLM. Оба движка имеют один интерфейс (`extract_lines`, `group_lines`). Движок не проверялся на реальных моделях: качество и подходящая подсказка подбираются экспериментом (`scripts/benchmark_recognition.py`).
+
 ## Настройка (переменные окружения)
 
 | Переменная | По умолчанию | Назначение |
@@ -32,6 +34,10 @@ python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 | `ANALITDOC_LLM_TIMEOUT_SEC` | `300` | Таймаут одного обращения к Ollama |
 | `ANALITDOC_RECOGNITION_TIMEOUT_SEC` | `300` | Таймаут распознавания скана (OCR + LLM) |
 | `ANALITDOC_MAX_OUTPUT_TOKENS` | `1024` | Лимит ответа LLM (защита от зацикливания) |
+| `ANALITDOC_OCR_ENGINE` | `paddle` | OCR-движок: `paddle` (PaddleOCR + текстовая LLM) или `vision` (vision-модель в Ollama читает скан) |
+| `ANALITDOC_VISION_OCR_MODEL` | `glm-ocr` | Модель для `vision` (например, `glm-ocr`, `deepseek-ocr`); загрузить `ollama pull` |
+| `ANALITDOC_VISION_OCR_PROMPT` | `Text Recognition:` | Подсказка модели; у разных моделей своя, см. их карточки в Ollama |
+| `ANALITDOC_VISION_OCR_MAX_TOKENS` | `2048` | Лимит ответа vision-модели |
 | `ANALITDOC_SEMANTIC_MIN_SCORE` | `0.45` | Минимальное косинусное сходство для семантического совпадения |
 | `ANALITDOC_STORAGE_DIR` | `storage/` | БД и состояние моков |
 | `ANALITDOC_MOCK_DATA_DIR` | `data/mock/` | Исходные данные мока внешней системы |
@@ -41,7 +47,7 @@ python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 
 ## Поток работы
 
-1. `POST /api/documents/recognize` — скан → черновик полей (ничего не сохраняет). Если выбранный тип не совпал с типом по тексту скана, в ответе есть `warnings`. Если на фото два документа рядом (две стороны СТС), они распознаются по отдельности.
+1. `POST /api/documents/recognize` — скан → черновик полей (ничего не сохраняет). Если выбранный тип не совпал с типом по тексту скана, в ответе есть `warnings`. СТС принимает один или два файла (лицевая сторона и оборот): `scans` можно повторить. Если на одном фото два документа рядом, при PaddleOCR они распознаются по отдельности.
 2. Оператор проверяет поля.
 3. `POST /api/documents/confirm` — сохраняет документ. Каждый документ хранится отдельной записью,
    документы разных типов одного ТС не перетираются. Повторно сохранить тот же скан нельзя (409).
@@ -94,7 +100,7 @@ python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 ## Структура
 
 ```
-core/           вычисления без HTTP и БД: OCR, извлечение полей, клиент Ollama (core/llm.py)
+core/           вычисления без HTTP и БД: OCR (ocr_engine.py — PaddleOCR, vision_ocr.py — vision-LLM), извлечение полей, клиент Ollama (llm.py)
 app/
   config.py     настройки из переменных окружения
   errors.py     ошибки API с кодами и HTTP-статусами

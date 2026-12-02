@@ -5,7 +5,7 @@
 """
 import json
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import httpx
 import ollama
@@ -41,7 +41,7 @@ class OllamaLLM:
             return fn(*args, **kwargs)
         except httpx.TimeoutException as e:
             raise LLMTimeoutError(f"Ollama не ответила за {self.timeout_sec:.0f} с (модель {model}).") from e
-        except httpx.TransportError as e:
+        except (httpx.TransportError, ConnectionError) as e:  # клиент ollama заменяет ConnectError на ConnectionError
             raise LLMUnavailableError(f"Ollama недоступна по адресу {self.host}.") from e
         except ollama.ResponseError as e:
             if e.status_code == 404:
@@ -73,6 +73,20 @@ class OllamaLLM:
         if not isinstance(data, dict):
             raise LLMResponseError("Модель вернула JSON, который не является объектом.")
         return data
+
+    def chat_text(self, *, prompt: str, images: Optional[List[bytes]] = None) -> str:
+        """Свободный текстовый ответ, в том числе по изображениям (для vision-моделей)."""
+        message: Dict[str, Any] = {"role": "user", "content": prompt}
+        if images:
+            message["images"] = images
+        response = self._call(
+            self._client.chat, self.chat_model,
+            model=self.chat_model,
+            messages=[message],
+            options={"temperature": 0.0, "num_predict": self.max_output_tokens},
+            keep_alive="30m",
+        )
+        return response.message.content or ""
 
     def embed(self, text: str) -> List[float]:
         response = self._call(self._client.embed, self.embedding_model,
