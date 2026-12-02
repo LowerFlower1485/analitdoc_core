@@ -2,9 +2,9 @@
 import logging
 import sqlite3
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, List
 
 logger = logging.getLogger("Database")
 
@@ -87,7 +87,7 @@ class Database:
                 self._conn.execute("ROLLBACK")
                 raise
 
-    def query(self, sql: str, params: tuple = ()) -> List[sqlite3.Row]:
+    def query(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
         with self._lock:
             return self._conn.execute(sql, params).fetchall()
 

@@ -244,7 +244,7 @@ $('#send-route').addEventListener('click', async () => {
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({route_id: route.id}),
     });
-    showStatus($('#dispatch-status'), `Отправлено на маршрут «${route.name}». Номер в 1С: ${result.external_dispatch_id}.`);
+    showStatus($('#dispatch-status'), `Отправлено на маршрут «${route.name}». Номер во внешней системе: ${result.external_dispatch_id}.`);
     trail = [];
     await loadVehicle(currentVin);
   } catch (error) {

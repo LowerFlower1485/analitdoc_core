@@ -72,7 +72,7 @@ class DependencyTimeout(AppError):
 
 
 class BadGateway(AppError):
-    """Внешняя система (мок «1С») ответила ошибкой или отказала."""
+    """Внешняя система ответила ошибкой или отказала."""
     status_code = 502
     code = "bad_gateway"
 

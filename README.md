@@ -4,7 +4,9 @@
 поиск по документам, допуск и отправка на маршрут, статус на маршруте.
 
 Распознавание: PaddleOCR + локальная LLM (Ollama, `qwen2.5:3b`). Поиск: структурные фильтры и гибрид
-«лексика + семантика» (эмбеддинги `bge-m3`). Внешняя система «1С» пока замокана файлами в `data/mock/`.
+«лексика + семантика» (эмбеддинги `bge-m3`). Внешняя система (состояние ТС и ТО, маршруты, отправка) пока замокана файлами в `data/mock/`.
+
+Справочник моделей документов, хранения в БД и форматов ответов для фронтенда — [SPEC.md](SPEC.md).
 
 ## Запуск
 
@@ -30,24 +32,24 @@ python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 | `ANALITDOC_LLM_TIMEOUT_SEC` | `300` | Таймаут одного обращения к Ollama |
 | `ANALITDOC_RECOGNITION_TIMEOUT_SEC` | `300` | Таймаут распознавания скана (OCR + LLM) |
 | `ANALITDOC_MAX_OUTPUT_TOKENS` | `1024` | Лимит ответа LLM (защита от зацикливания) |
-| `ANALITDOC_SEMANTIC_MIN_SCORE` | `0.5` | Минимальное косинусное сходство для семантического совпадения |
+| `ANALITDOC_SEMANTIC_MIN_SCORE` | `0.45` | Минимальное косинусное сходство для семантического совпадения |
 | `ANALITDOC_STORAGE_DIR` | `storage/` | БД и состояние моков |
-| `ANALITDOC_MOCK_DATA_DIR` | `data/mock/` | Исходные данные мока «1С» |
+| `ANALITDOC_MOCK_DATA_DIR` | `data/mock/` | Исходные данные мока внешней системы |
 | `ANALITDOC_MOCK_TIME_SCALE` | `10` | Минут рейса за одну реальную секунду |
 | `ANALITDOC_DELAY_THRESHOLD_MIN` | `10` | Отставание, с которого ТС «задерживается» |
 | `ANALITDOC_MOCK_VIEWS` | `1` | Тестовые эндпоинты `/api/mock/*` (0 — выключить) |
 
 ## Поток работы
 
-1. `POST /api/documents/recognize` — скан → черновик полей (ничего не сохраняет).
+1. `POST /api/documents/recognize` — скан → черновик полей (ничего не сохраняет). Если выбранный тип не совпал с типом по тексту скана, в ответе есть `warnings`. Если на фото два документа рядом (две стороны СТС), они распознаются по отдельности.
 2. Оператор проверяет поля.
 3. `POST /api/documents/confirm` — сохраняет документ. Каждый документ хранится отдельной записью,
    документы разных типов одного ТС не перетираются. Повторно сохранить тот же скан нельзя (409).
 4. `GET /api/vehicles/search` — поиск ТС, `GET /api/vehicles/{vin}/documents` — документы ТС.
-5. `GET /api/vehicles/{vin}/routes` — допуск (из 1С и правил приложения) и маршруты из 1С.
-6. `POST /api/vehicles/{vin}/dispatches` — отправка на маршрут. Факт отправки пишется в 1С (мок),
+5. `GET /api/vehicles/{vin}/routes` — допуск (по состоянию ТС во внешней системе и правилам приложения) и маршруты из внешней системы.
+6. `POST /api/vehicles/{vin}/dispatches` — отправка на маршрут. Факт отправки пишется во внешнюю систему (мок),
    а в БД приложения — только запись в журнал, чтобы не отправить ТС на тот же маршрут повторно.
-7. `GET /api/vehicles/{vin}/status` — статус на маршруте и местоположение из 1С.
+7. `GET /api/vehicles/{vin}/status` — статус на маршруте и местоположение из внешней системы.
 
 ## Эндпоинты
 
@@ -59,11 +61,11 @@ python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 | `GET /api/vehicles/search` | Поиск: `q` (текст), `vin`, `plate_number`, `owner_name`, `document_type`, `limit` |
 | `GET /api/vehicles/{vin}` | Базовая информация о ТС по документам |
 | `GET /api/vehicles/{vin}/documents` | Все документы ТС для просмотра |
-| `GET /api/vehicles/{vin}/status` | Статус: `not_on_route`, `on_time`, `delayed`, `arrived`, местоположение |
+| `GET /api/vehicles/{vin}/status` | Статус: `not_on_route` (не в пути), `on_time` (в пути по графику), `delayed` (в пути, задерживается) и местоположение |
 | `GET /api/vehicles/{vin}/routes` | Допуск к отправке, список маршрутов, признак `already_sent` |
 | `POST /api/vehicles/{vin}/dispatches` | Отправка на маршрут `{"route_id": "R-001"}` (201; 409 — уже отправлено) |
 | `GET /api/vehicles/{vin}/dispatches` | Журнал отправок ТС в этом приложении |
-| `GET /api/health` | Состояние БД, OCR, Ollama и моделей, мока 1С |
+| `GET /api/health` | Состояние БД, OCR, Ollama и моделей, мока внешней системы |
 | `GET /api/mock/{state,vehicles,routes,dispatches}` | Просмотр данных мока (только для разработки) |
 
 ### Ошибки
@@ -81,7 +83,7 @@ python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 | 413 | `payload_too_large` | Скан больше 12 МБ |
 | 415 | `unsupported_format` | Не JPG и не PNG |
 | 422 | `validation_failed` / `unreadable_scan` / `not_eligible` | Поля не прошли проверку / на скане нет текста / ТС не допущено |
-| 502 | `bad_gateway` | 1С отказала или вернула ошибку, ошибка модели |
+| 502 | `bad_gateway` | Внешняя система отказала или вернула ошибку, ошибка модели |
 | 503 | `dependency_unavailable` | Ollama или OCR недоступны |
 | 503 | `busy` | Предыдущее распознавание ещё выполняется |
 | 504 | `timeout` | Распознавание или обращение к LLM не уложилось в таймаут |
@@ -100,7 +102,7 @@ app/
   api/          маршруты FastAPI и схемы запросов (без логики)
   services/     бизнес-логика: распознавание, документы, поиск, ТС, допуск, health
   storage/      SQLite: документы и журнал отправок, миграции
-  integrations/ протокол внешней системы и мок «1С» (файлы в data/mock и storage/mock_state)
+  integrations/ протокол ExternalSystem и его мок (файлы в data/mock и storage/mock_state)
 data/mock/      состояние ТС, ТО, маршруты для мока (редактируется вручную)
 web/            демо-страница поверх API (будет заменена React-приложением)
 tests/          unittest: сценарии API, ошибки и таймауты, мок, экстрактор

@@ -4,8 +4,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from app.config import Settings
-from app.integrations.fleet import FleetService
-from app.integrations.mock_fleet import MockFleet
+from app.integrations.external_system import ExternalSystem
+from app.integrations.mock_external_system import MockExternalSystem
 from app.services.documents import DocumentService
 from app.services.health import HealthService
 from app.services.recognition import RecognitionService
@@ -31,7 +31,7 @@ class Services:
     search: SearchService
     vehicles: VehicleService
     health: HealthService
-    fleet: FleetService
+    external: ExternalSystem
 
     def close(self) -> None:
         self.db.close()
@@ -42,10 +42,10 @@ def build_services(
     *,
     llm: Optional[OllamaLLM] = None,
     ocr_factory: Optional[Callable[[], Any]] = None,
-    fleet: Optional[FleetService] = None,
+    external_system: Optional[ExternalSystem] = None,
     clock: Optional[Callable[[], datetime]] = None,
 ) -> Services:
-    """llm, ocr_factory, fleet и clock подменяются в тестах; по умолчанию — реальные реализации."""
+    """llm, ocr_factory, external_system и clock подменяются в тестах; по умолчанию — реальные реализации."""
     settings.storage_dir.mkdir(parents=True, exist_ok=True)
     clock = clock or utc_now  # create_app передаёт None, если часы не подменены
     db = Database(settings.db_path)
@@ -61,7 +61,7 @@ def build_services(
         ocr_factory or OCREngine,
         settings.recognition_timeout_sec,
     )
-    fleet = fleet or MockFleet(
+    external = external_system or MockExternalSystem(
         settings.mock_data_dir,
         settings.mock_state_dir,
         time_scale=settings.mock_time_scale,
@@ -79,7 +79,7 @@ def build_services(
         documents=DocumentService(docs, recognition, llm,
                                   max_upload_bytes=settings.max_upload_bytes, clock=clock),
         search=search,
-        vehicles=VehicleService(docs, dispatches, fleet, search, clock),
-        health=HealthService(db, recognition, llm, fleet),
-        fleet=fleet,
+        vehicles=VehicleService(docs, dispatches, external, search, clock),
+        health=HealthService(db, recognition, llm, external),
+        external=external,
     )

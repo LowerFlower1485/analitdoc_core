@@ -55,6 +55,14 @@ class ErrorsTest(unittest.TestCase):
         self.assertTrue(r.json()["indexing"]["semantic"].startswith("skipped"))
         self.assertFalse(r.json()["document"]["semantic_indexed"])
 
+    def test_empty_strings_are_saved_as_null_and_values_are_trimmed(self):
+        client, _, _ = self.make()
+        r = client.post("/api/documents/confirm", json={"document_type": "СТС", "fields": {
+            "vin": f"  {ALLOWED_VIN} ", "color": "   ", "owner_name": "  Иванов  "}})
+        self.assertEqual(r.status_code, 201, r.text)
+        fields = r.json()["document"]["fields"]
+        self.assertEqual((fields["vin"], fields["color"], fields["owner_name"]), (ALLOWED_VIN, None, "Иванов"))
+
     def test_search_requires_a_parameter(self):
         client, _, _ = self.make()
         self.assertEqual(client.get("/api/vehicles/search").status_code, 422)

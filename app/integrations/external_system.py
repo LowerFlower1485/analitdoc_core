@@ -1,10 +1,12 @@
-"""Протокол внешней системы учёта ТС (состояние ТС, ТО, маршруты, отправка, отслеживание)."""
+"""Протокол внешней системы учёта ТС: состояние ТС и ТО, маршруты, отправка, отслеживание.
+
+Приложение не хранит эти данные само, а запрашивает их через ExternalSystem."""
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Protocol, Tuple
 
 
-class FleetError(Exception):
+class ExternalSystemError(Exception):
     """Внешняя система недоступна или отказала в операции."""
 
 
@@ -55,14 +57,14 @@ class DispatchReceipt:
 @dataclass(frozen=True)
 class Tracking:
     vin: str
-    status: str  # not_on_route | on_time | delayed | arrived
+    status: str  # not_on_route | on_time | delayed
     route_id: Optional[str]
     latitude: Optional[float]
     longitude: Optional[float]
     elapsed_minutes: Optional[float]
 
 
-class FleetService(Protocol):
+class ExternalSystem(Protocol):
     def health(self) -> Dict[str, Any]: ...
     def get_vehicle(self, vin: str) -> Optional[VehicleState]: ...
     def list_routes(self) -> List[Route]: ...

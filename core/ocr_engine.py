@@ -14,6 +14,7 @@ from .errors import OCRError, OCRUnavailableError
 os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
 
 import cv2  # noqa: E402
+import numpy as np  # noqa: E402
 
 try:
     from paddleocr import PaddleOCR
@@ -25,6 +26,12 @@ logger = logging.getLogger("OCREngine")
 DEFAULT_DET = "PP-OCRv5_mobile_det"
 DEFAULT_REC = "eslav_PP-OCRv5_mobile_rec"
 SERVER_DET = "PP-OCRv5_server_det"
+
+# Разделение скана с двумя сторонами/копиями рядом (одна фотография, два документа слева и справа).
+MIN_ASPECT_FOR_TWO_PAGES = 1.3   # у фото двух документов рядом ширина заметно больше высоты
+WHITE_GAP_BRIGHTNESS = 240       # столбец считается белым фоном, если почти вся его высота светлее
+MIN_GAP_FRACTION = 0.008         # минимальная ширина белой полосы (доля ширины кадра), но не меньше 8 px
+MIN_SIDE_CONTENT_FRACTION = 0.3  # слева и справа от полосы должно быть по ≥30% ширины кадра с содержимым
 
 
 class OCREngine:
@@ -77,12 +84,56 @@ class OCREngine:
         l = clahe.apply(l)
         return cv2.cvtColor(cv2.merge([l, a, bb]), cv2.COLOR_LAB2BGR)
 
+    # ------------------------------------------------------------ page split
+    @staticmethod
+    def find_page_gap(img: Any) -> Optional[int]:
+        """x-координата разреза, если на фото два документа рядом, разделённые белой полосой; иначе None.
+
+        Осторожная эвристика: нужны альбомная ориентация, белая полоса в центральной трети
+        на всю высоту кадра и содержимое по обе стороны от неё. Одиночные документы не режутся.
+        """
+        h, w = img.shape[:2]
+        if w / h < MIN_ASPECT_FOR_TWO_PAGES:
+            return None
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        darkest = np.percentile(gray, 5, axis=0)  # яркость «тёмной части» каждого столбца
+        lo, hi = int(w * 0.35), int(w * 0.65)
+        best, start = (0, 0), None
+        for x in range(lo, hi + 1):
+            white = x < hi and darkest[x] > WHITE_GAP_BRIGHTNESS
+            if white and start is None:
+                start = x
+            elif not white and start is not None:
+                if x - start > best[1] - best[0]:
+                    best = (start, x)
+                start = None
+        if best[1] - best[0] < max(8, MIN_GAP_FRACTION * w):
+            return None
+        content = darkest <= WHITE_GAP_BRIGHTNESS
+        if content[:best[0]].sum() < MIN_SIDE_CONTENT_FRACTION * w or content[best[1]:].sum() < MIN_SIDE_CONTENT_FRACTION * w:
+            return None
+        return (best[0] + best[1]) // 2
+
     # --------------------------------------------------------------- extract
     def extract_lines(self, image_path: str) -> List[Dict[str, Any]]:
-        """Возвращает [{"text", "confidence", "bounding_box": [x1, y1, x2, y2]}, ...]."""
+        """Возвращает [{"text", "confidence", "bounding_box": [x1, y1, x2, y2], "page": 0}, ...].
+
+        Если на фото два документа рядом, каждый распознаётся отдельно (page 0 — левый, 1 — правый),
+        координаты блоков — внутри своей страницы.
+        """
         img = cv2.imread(image_path)
         if img is None:
             raise OCRError("Файл не читается как изображение.")
+        cut = self.find_page_gap(img)
+        pages = [img] if cut is None else [img[:, :cut], img[:, cut:]]
+        lines: List[Dict[str, Any]] = []
+        for number, page_img in enumerate(pages):
+            for line in self._recognize(page_img):
+                line["page"] = number
+                lines.append(line)
+        return lines
+
+    def _recognize(self, img: Any) -> List[Dict[str, Any]]:
         try:
             pred = self.ocr.predict(input=self._preprocess(img))
         except Exception as e:
@@ -133,6 +184,11 @@ class OCREngine:
         """
         if not lines:
             return []
+
+        pages = sorted({l.get("page", 0) for l in lines})
+        if len(pages) > 1:  # строки разных страниц не должны склеиваться по Y
+            return [row for page in pages
+                    for row in OCREngine.group_lines([l for l in lines if l.get("page", 0) == page], y_tolerance)]
 
         ordered = sorted(lines, key=lambda l: l["bounding_box"][1])
         if y_tolerance is None:

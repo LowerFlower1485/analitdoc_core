@@ -58,6 +58,12 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(by_owner["semantic"]["status"], "ok")
         self.assertEqual(by_owner["vehicles"][0]["matches"][0]["match_type"], "partial")
 
+    def test_warns_when_selected_type_differs_from_scan(self):
+        wrong = self.recognize("ПТС").json()  # текст скана — свидетельство о регистрации (СТС)
+        self.assertEqual(wrong["detected_document_type"], "СТС")
+        self.assertIn("похож на СТС", wrong["warnings"][0])
+        self.assertEqual(self.recognize("СТС").json()["warnings"], [])
+
     def test_duplicate_scan_is_rejected(self):
         draft = self.recognize("СТС").json()
         self.assertEqual(self.confirm("СТС", STS_FIELDS, draft["scan_sha256"]).status_code, 201)
@@ -91,9 +97,16 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(status["vehicle"]["name"], "LADA PRIORA")
         self.assertEqual(status["vehicle"]["vehicle_type"], "Легковой")
 
-        self.clock.advance(60)  # 10 сек масштаба времени: через минуту реального времени рейс уже дальше
+        self.clock.advance(3)  # 3 реальные секунды = 30 минут рейса: ТС в пути и сместилось
         later = self.client.get(f"/api/vehicles/{ALLOWED_VIN}/status").json()
+        self.assertEqual(later["status"], "on_time")
         self.assertNotEqual(later["location"], status["location"])
+
+        self.clock.advance(60)  # рейс завершён: ТС свободно, местоположение — пункт назначения
+        done = self.client.get(f"/api/vehicles/{ALLOWED_VIN}/status").json()
+        self.assertEqual(done["status"], "not_on_route")
+        self.assertIsNone(done["route_id"])
+        self.assertAlmostEqual(done["location"]["latitude"], 55.1028)
 
         log = self.client.get(f"/api/vehicles/{ALLOWED_VIN}/dispatches").json()
         self.assertEqual([d["status"] for d in log], ["sent"])
@@ -112,9 +125,11 @@ class ApiFlowTest(unittest.TestCase):
 
     def test_health_and_mock_views(self):
         health = self.client.get("/api/health").json()
+        self.assertEqual(health["status"], "ok")  # OCR not_loaded не считается проблемой
+        self.assertEqual(health["components"]["ocr"]["state"], "not_loaded")
         self.assertEqual(health["components"]["database"]["status"], "ok")
         self.assertEqual(health["components"]["llm"]["embedding_model"]["available"], True)
-        self.assertEqual(health["components"]["fleet"]["status"], "ok")
+        self.assertEqual(health["components"]["external_system"]["status"], "ok")
         self.assertEqual(self.client.get("/api/mock/vehicles").status_code, 200)
         self.assertEqual(len(self.client.get("/api/mock/routes").json()), 2)
 

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from app.errors import AppError, Busy, DependencyTimeout, UnreadableScan, from_core_error
-from core import OCRUnavailableError, compute_confidence_score
+from core import OCRUnavailableError, compute_confidence_score, detect_document_type
 from core.extractor import FieldExtractor
 
 logger = logging.getLogger("RecognitionService")
@@ -25,6 +25,8 @@ class RecognitionResult:
     fields: Dict[str, Any]
     confidence: float
     lines_count: int
+    detected_document_type: str  # тип по тексту скана: СТС | ПТС | ЭПТС | Неизвестно
+    pages: int = 1               # 2, если на фото два документа рядом и они распознаны по отдельности
 
 
 class RecognitionService:
@@ -66,7 +68,9 @@ class RecognitionService:
         fields = self.extractor.extract_fields(lines, grouped, document_type=document_type)
         confidence = compute_confidence_score(lines, fields)
         fields.pop("document_type", None)
-        return RecognitionResult(fields=fields, confidence=confidence, lines_count=len(lines))
+        return RecognitionResult(fields=fields, confidence=confidence, lines_count=len(lines),
+                                 detected_document_type=detect_document_type(grouped),
+                                 pages=1 + max((l.get("page", 0) for l in lines), default=0))
 
     def _release(self, _future) -> None:
         with self._state_lock:

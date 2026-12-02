@@ -47,16 +47,34 @@ class DocumentService:
             raise PayloadTooLarge(f"Размер скана должен быть не больше {self.max_upload_bytes // (1024 * 1024)} МБ.")
         suffix = detect_suffix(data)
         result = self.recognition.recognize(data, suffix, document_type)
+        warnings = []
+        if result.detected_document_type not in ("Неизвестно", document_type):
+            warnings.append(f"Скан похож на {result.detected_document_type}, а выбран тип {document_type}. "
+                            "Поля могут быть заполнены неверно.")
         return {
             "document_type": document_type,
+            "detected_document_type": result.detected_document_type,
+            "pages": result.pages,
+            "warnings": warnings,
             "fields": result.fields,
             "field_schema": DOCUMENT_SCHEMAS[document_type].model_json_schema()["properties"],
             "confidence_score": result.confidence,
             "scan_sha256": hashlib.sha256(data).hexdigest(),
         }
 
+    @staticmethod
+    def _clean_strings(raw_fields: Dict[str, Any]) -> Dict[str, Any]:
+        """Обрезает пробелы по краям; пустая строка становится null."""
+        cleaned = {}
+        for key, value in raw_fields.items():
+            if isinstance(value, str):
+                value = value.strip() or None
+            cleaned[key] = value
+        return cleaned
+
     def _validate(self, document_type: str, raw_fields: Dict[str, Any]):
         schema = DOCUMENT_SCHEMAS[document_type]
+        raw_fields = self._clean_strings(raw_fields)
         extra = raw_fields.keys() - schema.model_fields.keys()
         if extra:
             raise ValidationFailed("Лишние поля для выбранного документа: " + ", ".join(sorted(extra)),

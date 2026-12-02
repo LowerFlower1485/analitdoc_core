@@ -20,6 +20,7 @@ from .extractor import (
     detect_document_type,
     find_vin_in_lines,
     is_valid_vin,
+    normalize_plate,
     normalize_vin,
     parse_epts_fastpath,
 )
@@ -31,5 +32,5 @@ __all__ = [
     "LLMUnavailableError", "OCRError", "OCRUnavailableError",
     "DOCUMENT_SCHEMAS", "BaseVehicleSchema", "EPTSSchema", "FieldExtractor", "PTSSchema", "STSSchema",
     "compute_confidence_score", "detect_document_type", "find_vin_in_lines", "is_valid_vin",
-    "normalize_vin", "parse_epts_fastpath", "OllamaLLM", "OCREngine",
+    "normalize_plate", "normalize_vin", "parse_epts_fastpath", "OllamaLLM", "OCREngine",
 ]

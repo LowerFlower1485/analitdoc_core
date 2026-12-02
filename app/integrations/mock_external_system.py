@@ -1,6 +1,6 @@
-"""Мок внешней системы «1С». Исходные данные — в data/mock/*.json, состояние отправок — в storage/mock_state.
+"""Мок внешней системы. Исходные данные — в data/mock/*.json, состояние отправок — в storage/mock_state.
 
-Имитирует, что 1С хранит состояние ТС (предрейсовая проверка, ТО), список маршрутов и факт отправки.
+Имитирует систему, которая хранит состояние ТС (предрейсовая проверка, ТО), список маршрутов и факт отправки.
 Положение ТС на маршруте вычисляется по времени, прошедшему с момента отправки, с масштабом времени.
 """
 import json
@@ -12,12 +12,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from .fleet import DispatchReceipt, FleetError, Place, Route, RoutePoint, Tracking, VehicleState
+from .external_system import DispatchReceipt, ExternalSystemError, Place, Route, RoutePoint, Tracking, VehicleState
 
-logger = logging.getLogger("MockFleet")
+logger = logging.getLogger("MockExternalSystem")
 
 
-class MockFleet:
+class MockExternalSystem:
     def __init__(
         self,
         data_dir: Path,
@@ -42,9 +42,9 @@ class MockFleet:
             with path.open(encoding="utf-8") as f:
                 return json.load(f)
         except FileNotFoundError as e:
-            raise FleetError(f"Файл мока не найден: {path}") from e
+            raise ExternalSystemError(f"Файл мока не найден: {path}") from e
         except json.JSONDecodeError as e:
-            raise FleetError(f"Файл мока повреждён (невалидный JSON): {path}") from e
+            raise ExternalSystemError(f"Файл мока повреждён (невалидный JSON): {path}") from e
 
     def _read_dispatches(self) -> List[Dict[str, Any]]:
         if not self.state_file.exists():
@@ -61,7 +61,7 @@ class MockFleet:
         try:
             vehicles = self._read_json("vehicles.json", {})
             routes = self._read_json("routes.json", [])
-        except FleetError as e:
+        except ExternalSystemError as e:
             return {"status": "error", "detail": str(e)}
         return {"status": "ok", "vehicles": len(vehicles), "routes": len(routes)}
 
@@ -115,7 +115,7 @@ class MockFleet:
 
         route = self.get_route(dispatch["route_id"])
         if route is None:
-            raise FleetError(f"Маршрут {dispatch['route_id']} отсутствует в справочнике 1С.")
+            raise ExternalSystemError(f"Маршрут {dispatch['route_id']} отсутствует в справочнике внешней системы.")
 
         now = self.clock()
         started = datetime.fromisoformat(dispatch["dispatched_at"])
@@ -124,8 +124,9 @@ class MockFleet:
         progress = max(0.0, simulated - delay)  # отставание сдвигает ТС назад по маршруту
 
         if progress >= route.planned_minutes:
-            return Tracking(vin, "arrived", route.id, route.destination.latitude,
-                            route.destination.longitude, route.planned_minutes)
+            # Рейс завершён: ТС свободно (можно отправлять снова), последнее известное место — пункт назначения.
+            return Tracking(vin, "not_on_route", None, route.destination.latitude,
+                            route.destination.longitude, None)
         lat, lon = self._position(route.points, progress)
         status = "delayed" if delay >= self.delay_threshold else "on_time"
         return Tracking(vin, status, route.id, lat, lon, round(progress, 1))
@@ -145,15 +146,15 @@ class MockFleet:
         with self._lock:
             raw = self._raw_vehicle(vin)
             if raw is None:
-                raise FleetError(f"ТС {vin} не зарегистрировано в 1С.")
+                raise ExternalSystemError(f"ТС {vin} не зарегистрировано во внешней системе.")
             if self.get_route(route_id) is None:
-                raise FleetError(f"Маршрут {route_id} не найден в 1С.")
+                raise ExternalSystemError(f"Маршрут {route_id} не найден во внешней системе.")
             tracking = self.get_tracking(vin)
             if tracking is not None and tracking.status in ("on_time", "delayed"):
-                raise FleetError(f"ТС {vin} уже находится в рейсе по маршруту {tracking.route_id}.")
+                raise ExternalSystemError(f"ТС {vin} уже находится в рейсе по маршруту {tracking.route_id}.")
 
             now = self.clock()
-            receipt_id = f"1C-{uuid.uuid4().hex[:8].upper()}"
+            receipt_id = f"EXT-{uuid.uuid4().hex[:8].upper()}"
             records = self._read_dispatches()
             records.append({
                 "external_id": receipt_id,
@@ -163,7 +164,7 @@ class MockFleet:
                 "delay_minutes": raw.get("delay_minutes", 0),
             })
             self._write_dispatches(records)
-            logger.info(f"1C: ТС {vin} отправлено на маршрут {route_id} ({receipt_id}).")
+            logger.info(f"Внешняя система: ТС {vin} отправлено на маршрут {route_id} ({receipt_id}).")
             return DispatchReceipt(receipt_id, vin, route_id, now)
 
     def dump_state(self) -> Dict[str, Any]:

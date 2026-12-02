@@ -6,11 +6,11 @@ from core import LLMError, OllamaLLM
 
 
 class HealthService:
-    def __init__(self, db: Database, recognition, llm: OllamaLLM, fleet):
+    def __init__(self, db: Database, recognition, llm: OllamaLLM, external):
         self.db = db
         self.recognition = recognition
         self.llm = llm
-        self.fleet = fleet
+        self.external = external
 
     def _database(self) -> Dict[str, Any]:
         try:
@@ -21,8 +21,9 @@ class HealthService:
 
     def _ocr(self) -> Dict[str, Any]:
         state = self.recognition.ocr_status()
+        # not_loaded — нормально: PaddleOCR загружается лениво при первом распознавании
         status = "error" if state["status"] == "unavailable" else "ok"
-        return {"status": status, **state}
+        return {"status": status, "state": state["status"], **({"detail": state["detail"]} if "detail" in state else {})}
 
     def _llm(self) -> Dict[str, Any]:
         try:
@@ -49,7 +50,7 @@ class HealthService:
             "database": self._database(),
             "ocr": self._ocr(),
             "llm": self._llm(),
-            "fleet": self.fleet.health(),
+            "external_system": self.external.health(),
         }
         overall = "ok" if all(c["status"] == "ok" for c in components.values()) else "degraded"
         return {"status": overall, "components": components}

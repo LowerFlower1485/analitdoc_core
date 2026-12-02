@@ -22,7 +22,7 @@ class Settings:
     max_output_tokens: int = 1024
 
     max_upload_bytes: int = 12 * 1024 * 1024
-    semantic_min_score: float = 0.5
+    semantic_min_score: float = 0.45
 
     # Моки: сколько минут рейса проходит за одну реальную секунду и с какого отставания считать «задерживается».
     mock_time_scale: float = 10.0

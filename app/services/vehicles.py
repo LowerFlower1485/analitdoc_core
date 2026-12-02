@@ -1,6 +1,6 @@
 """Работа с ТС: документы, статус на маршруте, маршруты с допуском и отправка на маршрут.
 
-Состояние ТС, ТО, маршруты и факт отправки живут во внешней системе (мок «1С»).
+Состояние ТС, ТО, маршруты и факт отправки живут во внешней системе (сейчас — мок).
 Здесь хранится только журнал отправок, чтобы не отправить ТС на один маршрут дважды.
 """
 import logging
@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 from app.errors import BadGateway, Conflict, NotEligible, NotFound
-from app.integrations.fleet import FleetError, FleetService, Route, Tracking, VehicleState
+from app.integrations.external_system import ExternalSystemError, ExternalSystem, Route, Tracking, VehicleState
 from app.services.admission import evaluate
 from app.services.search import SearchService
 from app.services.vehicle_info import TYPE_ORDER, public_document, summarize
@@ -22,26 +22,25 @@ STATUS_LABELS = {
     "not_on_route": "Не в пути",
     "on_time": "В пути, успевает",
     "delayed": "В пути, задерживается",
-    "arrived": "Прибыло в пункт назначения",
 }
 
 
 class VehicleService:
-    def __init__(self, docs: DocumentRepository, dispatches: DispatchRepository, fleet: FleetService,
+    def __init__(self, docs: DocumentRepository, dispatches: DispatchRepository, external: ExternalSystem,
                  search: SearchService, clock: Callable[[], datetime]):
         self.docs = docs
         self.dispatches = dispatches
-        self.fleet = fleet
+        self.external = external
         self.search_service = search
         self.clock = clock
 
     # ------------------------------------------------------------- helpers
     @staticmethod
-    def _fleet_call(fn: Callable[..., T], *args) -> T:
+    def _external_call(fn: Callable[..., T], *args) -> T:
         try:
             return fn(*args)
-        except FleetError as e:
-            raise BadGateway(f"Внешняя система (1С) отказала: {e}") from e
+        except ExternalSystemError as e:
+            raise BadGateway(f"Внешняя система отказала: {e}") from e
 
     def _docs_for_vin(self, vin: str):
         docs = [d for d in self.docs.list_all() if d.vin == vin]
@@ -90,9 +89,9 @@ class VehicleService:
 
     # --------------------------------------------------------------- status
     def status(self, vin: str) -> Dict[str, Any]:
-        tracking: Optional[Tracking] = self._fleet_call(self.fleet.get_tracking, vin)
+        tracking: Optional[Tracking] = self._external_call(self.external.get_tracking, vin)
         if tracking is None:
-            raise NotFound(f"ТС с VIN {vin} не найдено во внешней системе (1С).")
+            raise NotFound(f"ТС с VIN {vin} не найдено во внешней системе.")
         docs = self._docs_for_vin(vin)
         return {
             "vin": vin,
@@ -110,9 +109,9 @@ class VehicleService:
 
     # --------------------------------------------------------------- routes
     def routes(self, vin: str) -> Dict[str, Any]:
-        vehicle = self._fleet_call(self.fleet.get_vehicle, vin)
-        tracking = self._fleet_call(self.fleet.get_tracking, vin)
-        routes = self._fleet_call(self.fleet.list_routes)
+        vehicle = self._external_call(self.external.get_vehicle, vin)
+        tracking = self._external_call(self.external.get_tracking, vin)
+        routes = self._external_call(self.external.list_routes)
         eligibility = evaluate(vehicle, tracking)
         sent = self.dispatches.active_route_ids(vin)
         return {
@@ -123,9 +122,9 @@ class VehicleService:
         }
 
     def dispatch(self, vin: str, route_id: str) -> Dict[str, Any]:
-        vehicle = self._fleet_call(self.fleet.get_vehicle, vin)
-        tracking = self._fleet_call(self.fleet.get_tracking, vin)
-        route = self._fleet_call(self.fleet.get_route, route_id)
+        vehicle = self._external_call(self.external.get_vehicle, vin)
+        tracking = self._external_call(self.external.get_tracking, vin)
+        route = self._external_call(self.external.get_route, route_id)
         if route is None:
             raise NotFound(f"Маршрут {route_id} не найден.")
 
@@ -142,13 +141,13 @@ class VehicleService:
             raise Conflict(str(e)) from e
 
         try:
-            receipt = self.fleet.dispatch(vin, route_id)
-        except FleetError as e:
+            receipt = self.external.dispatch(vin, route_id)
+        except ExternalSystemError as e:
             self.dispatches.mark_failed(local_id, str(e), now)
-            raise BadGateway(f"Внешняя система (1С) отказала в отправке: {e}") from e
+            raise BadGateway(f"Внешняя система отказала в отправке: {e}") from e
 
         self.dispatches.mark_sent(local_id, receipt.external_id, now)
-        logger.info(f"ТС {vin} отправлено на маршрут {route_id} (1С: {receipt.external_id}).")
+        logger.info(f"ТС {vin} отправлено на маршрут {route_id} (внешняя система: {receipt.external_id}).")
         return {
             "dispatch_id": local_id,
             "vin": vin,

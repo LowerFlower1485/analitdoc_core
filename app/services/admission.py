@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from app.integrations.fleet import Tracking, VehicleState
+from app.integrations.external_system import Tracking, VehicleState
 
 
 @dataclass(frozen=True)
@@ -17,7 +17,7 @@ class Eligibility:
 
 def evaluate(vehicle: Optional[VehicleState], tracking: Optional[Tracking]) -> Eligibility:
     if vehicle is None:
-        return Eligibility(False, ["ТС не найдено во внешней системе (1С)."])
+        return Eligibility(False, ["ТС не найдено во внешней системе."])
 
     reasons: List[str] = []
     warnings: List[str] = []

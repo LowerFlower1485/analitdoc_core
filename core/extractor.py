@@ -40,6 +40,7 @@ class BaseVehicleSchema(BaseModel):
     manufacture_year: Optional[int] = Field(default=None, description="Год выпуска/изготовления")
     category: Optional[str] = Field(default=None, description="Категория ТС (A, B, C, N2, ...)")
     color: Optional[str] = Field(default=None, description="Цвет кузова")
+    engine_model: Optional[str] = Field(default=None, description="Модель двигателя")
     engine_number: Optional[str] = Field(default=None, description="Номер двигателя")
     chassis_number: Optional[str] = Field(default=None, description="Номер шасси (рамы)")
     body_number: Optional[str] = Field(default=None, description="Номер кузова (кабины, прицепа)")
@@ -66,8 +67,10 @@ class STSSchema(BaseVehicleSchema):
     owner_district: Optional[str] = Field(default=None, description="Район собственника")
     owner_city: Optional[str] = Field(default=None, description="Населённый пункт собственника")
     owner_street: Optional[str] = Field(default=None, description="Улица/дом собственника")
+    owner_house: Optional[str] = Field(default=None, description="Дом, корпус, квартира собственника")
     special_marks: Optional[str] = Field(default=None, description="Особые отметки")
     series_number: Optional[str] = Field(default=None, description="Серия и номер свидетельства")
+    pts_series_number: Optional[str] = Field(default=None, description="Серия и номер паспорта ТС (ПТС), указанные в СТС")
     issue_date: Optional[str] = Field(default=None, description="Дата выдачи свидетельства")
     issued_by: Optional[str] = Field(default=None, description="Кем выдано (подразделение ГИБДД)")
 
@@ -105,6 +108,22 @@ def normalize_vin(value: Optional[str]) -> Optional[str]:
     normalized = value.translate(_VIN_TRANSLIT)
     normalized = normalized.upper().replace(" ", "").replace("-", "")
     return normalized or None
+
+
+# Буквы российских госномеров и их латинские двойники (OCR часто путает раскладки)
+_PLATE_LATIN_TO_CYR = str.maketrans("ABEKMHOPCTYX", "АВЕКМНОРСТУХ")
+_PLATE_RE = re.compile(r"^[АВЕКМНОРСТУХ]\d{3}[АВЕКМНОРСТУХ]{2}\d{2,3}$")
+
+
+def normalize_plate(value: Optional[str]) -> Optional[str]:
+    """Госномер РФ в нормализованном виде (кириллица, без пробелов) или None, если формат не совпал.
+
+    Нужен, чтобы серия и номер СТС («47 ОА 245663») не попадали в поле госномера.
+    """
+    if not value:
+        return None
+    candidate = re.sub(r"[\s\-]", "", value).upper().translate(_PLATE_LATIN_TO_CYR)
+    return candidate if _PLATE_RE.match(candidate) else None
 
 
 def _looks_like_vin(token: str) -> bool:
@@ -238,6 +257,15 @@ def _inline_value(token: str, field: str) -> Optional[str]:
     return None
 
 
+def _header_statement_number(grouped_lines: List[str]) -> Optional[str]:
+    """Номер выписки в шапке документа печатается как «№ 164301000121588» без подписи «Номер выписки»."""
+    for line in grouped_lines[:8]:
+        m = re.match(r"^\s*[№NН#]\s*[:.\-]?\s*(\d{8,})\b", line)
+        if m:
+            return m.group(1)
+    return None
+
+
 def parse_epts_fastpath(grouped_lines: List[str]) -> Dict[str, Any]:
     """
     Детерминированное извлечение полей выписки ЭПТС из пар 'Ключ | Значение'.
@@ -271,6 +299,8 @@ def parse_epts_fastpath(grouped_lines: List[str]) -> Dict[str, Any]:
                 data[field] = val
 
     data["vehicle_model"] = model or brand
+    if not data.get("statement_number"):
+        data["statement_number"] = _header_statement_number(grouped_lines)
     return EPTSSchema(**data).model_dump()
 
 
@@ -300,6 +330,44 @@ def compute_confidence_score(ocr_lines: List[Dict[str, Any]], fields: Dict[str, 
 DOCUMENT_SCHEMAS = {"ПТС": PTSSchema, "СТС": STSSchema, "ЭПТС": EPTSSchema}
 
 
+MAX_TEXT_LEN = 150
+_NUMERIC_FIELDS = ("manufacture_year", "max_mass", "unladen_mass", "engine_volume_cm3", "power_kw", "power_hp")
+_PLACEHOLDERS = {"null", "none", "", "-", "—", "не указано", "не указан", "не указана", "нет", "отсутствует"}
+
+
+def build_llm_schema(schema_cls) -> Dict[str, Any]:
+    """JSON-схема для structured output.
+
+    Все поля обязательны: иначе небольшая модель пропускает ключи (на скане СТС заполнялось 7 полей из 26).
+    Длина строк ограничена: иначе модель может зациклиться в одной строке и выдавать мусор до лимита токенов.
+    """
+    schema = schema_cls.model_json_schema()
+    properties = schema["properties"]
+    for prop in properties.values():
+        for option in prop.get("anyOf", [prop]):
+            if option.get("type") == "string":
+                option["maxLength"] = MAX_TEXT_LEN
+            elif option.get("type") == "array":
+                option["maxItems"] = 10
+                if isinstance(option.get("items"), dict) and option["items"].get("type") == "string":
+                    option["items"]["maxLength"] = MAX_TEXT_LEN
+    schema["required"] = list(properties)
+    return schema
+
+
+def ground_numbers(data: Dict[str, Any], text: str) -> Dict[str, Any]:
+    """Обнуляет числа, которых нет в OCR-тексте: модель может «додумать» значение, а оператор не заметит."""
+    tokens = set(re.findall(r"\d+", text))
+    for name in _NUMERIC_FIELDS:
+        value = data.get(name)
+        if value is None:
+            continue
+        if str(int(value)) not in tokens:
+            logger.warning(f"Поле {name}={value} отсутствует в OCR-тексте и сброшено.")
+            data[name] = None
+    return data
+
+
 class FieldExtractor:
     """Извлекает поля: ЭПТС — детерминированным парсером, ПТС/СТС — через LLM по JSON-схеме.
 
@@ -322,7 +390,8 @@ class FieldExtractor:
             "Проанализируй распознанный OCR-текст и заполни структуру строго по JSON-схеме.\n"
             "Правила:\n"
             "1. VIN: исправляй опечатки OCR (кириллица -> латиница), ровно 17 символов, без I, O, Q.\n"
-            "2. Если поле отсутствует на скане — строго ставь null. Ничего не выдумывай.\n"
+            "2. Если поля нет на скане или значение не читается — строго ставь null "
+            "(не пиши «не указано», «нет» и т.п.). Ничего не выдумывай и не вычисляй.\n"
             "3. owner_name (только для СТС) заполняй ТОЛЬКО из явного поля 'Собственник'/'Владелец'.\n"
             "   Запрещено брать: организацию-изготовителя ('Паспорт оформил') и данные штампа "
             "электронной подписи (ЭЦП). Если явного блока 'Собственник' нет — null.\n"
@@ -363,6 +432,11 @@ class FieldExtractor:
                 logger.info("VIN восстановлен из OCR.")
         if data.get("vin") and data.get("chassis_number") == data.get("vin"):
             data["chassis_number"] = None
+        if data.get("plate_number"):
+            plate = normalize_plate(data["plate_number"])
+            if plate is None:
+                logger.warning(f"Госномер {data['plate_number']!r} не похож на российский номер и сброшен.")
+            data["plate_number"] = plate
         return data
 
     def _extract_with_llm(self, raw_text: str, schema_cls, doc_type: str) -> Dict[str, Any]:
@@ -371,16 +445,17 @@ class FieldExtractor:
             parsed = self.llm.chat_json(
                 system=self._system_prompt(doc_type),
                 user=prompt,
-                schema=schema_cls.model_json_schema(),
+                schema=build_llm_schema(schema_cls),
             )
         except LLMError as e:
             raise ExtractionError(f"Не удалось извлечь поля через языковую модель: {e}") from e
         # LLM иногда отдаёт строки "null"/"None" вместо пустых значений
         parsed = {
-            k: (None if isinstance(v, str) and v.strip().lower() in ("null", "none", "") else v)
+            k: (None if isinstance(v, str) and v.strip().lower() in _PLACEHOLDERS else v)
             for k, v in parsed.items()
         }
         try:
-            return schema_cls(**parsed).model_dump()
+            data = schema_cls(**parsed).model_dump()
         except ValidationError as e:
             raise ExtractionError(f"Ответ модели не соответствует схеме {doc_type}: {e.errors()[0]['msg']}") from e
+        return ground_numbers(data, raw_text)

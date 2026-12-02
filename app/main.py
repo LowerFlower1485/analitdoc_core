@@ -30,12 +30,12 @@ def create_app(
     *,
     llm: Any = None,
     ocr_factory: Optional[Callable[[], Any]] = None,
-    fleet: Any = None,
+    external_system: Any = None,
     clock: Any = None,
 ) -> FastAPI:
     _configure_logging()
     settings = settings or Settings.from_env()
-    services: Services = build_services(settings, llm=llm, ocr_factory=ocr_factory, fleet=fleet, clock=clock)
+    services: Services = build_services(settings, llm=llm, ocr_factory=ocr_factory, external_system=external_system, clock=clock)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
