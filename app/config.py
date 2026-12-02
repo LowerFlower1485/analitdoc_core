@@ -32,9 +32,6 @@ class Settings:
     max_upload_bytes: int = 12 * 1024 * 1024
     semantic_min_score: float = 0.45
 
-    # Моки: сколько минут рейса проходит за одну реальную секунду и с какого отставания считать «задерживается».
-    mock_time_scale: float = 10.0
-    delay_threshold_minutes: float = 10.0
     mock_views_enabled: bool = True
 
     def __post_init__(self):
@@ -72,7 +69,5 @@ class Settings:
             vision_ocr_max_output_tokens=int(env.get("ANALITDOC_VISION_OCR_MAX_TOKENS",
                                                      base.vision_ocr_max_output_tokens)),
             semantic_min_score=flt("ANALITDOC_SEMANTIC_MIN_SCORE", base.semantic_min_score),
-            mock_time_scale=flt("ANALITDOC_MOCK_TIME_SCALE", base.mock_time_scale),
-            delay_threshold_minutes=flt("ANALITDOC_DELAY_THRESHOLD_MIN", base.delay_threshold_minutes),
             mock_views_enabled=env.get("ANALITDOC_MOCK_VIEWS", "1") not in ("0", "false", "no"),
         )

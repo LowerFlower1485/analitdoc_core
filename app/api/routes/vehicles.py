@@ -24,6 +24,12 @@ def search(
                                     document_type=document_type, limit=limit)
 
 
+@router.get("/on-route")
+def get_vehicles_on_route(services: Services = Depends(get_services)):
+    """Статусы всех ТС, которые находятся на маршруте."""
+    return services.vehicles.on_route()
+
+
 @router.get("/{vin}")
 def get_vehicle(vin: str, services: Services = Depends(get_services)):
     """Базовая информация о ТС по его документам."""

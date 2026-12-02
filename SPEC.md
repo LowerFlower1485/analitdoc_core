@@ -218,22 +218,27 @@ SQLite, файл `storage/analitdoc.db`, версия схемы — `PRAGMA use
 ### `GET /api/vehicles/{vin}/status` — статус на маршруте
 
 Данные берутся из внешней системы. `404`, если внешняя система не знает ТС.
+В моке статус, маршрут, координаты и время в пути задаются в `tracking` в `data/mock/vehicles.json` и меняются при редактировании файла. `checked_at` отражает время запроса. Журнал отправок ведётся независимо.
 
 ```json
 {
-  "vin": "XTA217030G0123456",
-  "vehicle": { "name": "LADA PRIORA", "vehicle_type": "Легковой", "...": "сводка по документам или null, если документов нет" },
+  "vin": "XTA217030G0123457",
+  "vehicle": null,
   "status": "on_time",
   "status_label": "В пути, успевает",
   "route_id": "R-001",
-  "location": { "latitude": 55.7556, "longitude": 37.6180 },
-  "elapsed_minutes": 12.5,
+  "location": { "latitude": 55.524, "longitude": 38.02 },
+  "elapsed_minutes": 35,
   "checked_at": "2026-12-02T05:02:39+00:00"
 }
 ```
 
 `status`: `not_on_route` · `on_time` · `delayed`. Вне рейса `route_id` и `elapsed_minutes` равны `null`,
-а `location` — последнее известное место (после рейса — пункт назначения) или `null`.
+а `location` содержит последнее известное место или `null`. Поле `vehicle` содержит сводку по документам или `null`, если документов нет.
+
+### `GET /api/vehicles/on-route` — ТС на маршрутах
+
+Возвращает массив объектов в формате `GET /api/vehicles/{vin}/status`. В него входят ТС с указанным `tracking.route_id` и `tracking.status`, отличным от `not_on_route`. Сводка `vehicle` равна `null`, если у ТС нет сохранённых документов. Если подходящих ТС нет, ответ — `[]`.
 
 ### `GET /api/vehicles/{vin}/routes` — допуск и маршруты
 

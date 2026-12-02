@@ -8,7 +8,9 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from pydantic import ValidationError
 
-from app.errors import Conflict, NotFound, PayloadTooLarge, UnsupportedFormat, ValidationFailed
+from app.errors import (
+    Conflict, DependencyUnavailable, NotFound, PayloadTooLarge, UnsupportedFormat, ValidationFailed, from_core_error,
+)
 from app.services.recognition import RecognitionService, ScanInput
 from app.services.vehicle_info import public_document
 from app.storage.documents import DocumentRepository, DuplicateScanError, StoredDocument
@@ -129,24 +131,29 @@ class DocumentService:
                 "Проверьте VIN: 17 латинских букв и цифр, без I, O и Q.", details={"fields": ["vin"]})
         return model
 
-    def _embed(self, text: str) -> Tuple[Optional[np.ndarray], Optional[str], str]:
-        """Возвращает (вектор, модель, статус). Недоступность эмбеддингов не блокирует сохранение, но явно сообщается."""
+    def _embed(self, text: str, *, required: bool = False) -> Tuple[Optional[np.ndarray], Optional[str], str]:
+        """Возвращает (вектор, модель, статус). При обязательной индексации ошибка прерывает сохранение."""
         if self.embedder is None:
+            if required:
+                raise DependencyUnavailable("Модель эмбеддингов не настроена.")
             return None, None, "disabled"
         try:
             vector = self.embedder.embed(text)
         except LLMError as e:
+            if required:
+                raise from_core_error(e) from e
             logger.warning(f"Документ сохранён без эмбеддинга: {e}")
             return None, None, f"skipped: {e}"
         return np.asarray(vector, dtype=np.float32), self.embedder.embedding_model, "ok"
 
     def confirm(self, document_type: str, raw_fields: Dict[str, Any],
-                scan_sha256: Optional[str], confidence_score: Optional[float]) -> Dict[str, Any]:
+                scan_sha256: Optional[str], confidence_score: Optional[float], *,
+                require_embedding: bool = False) -> Dict[str, Any]:
         model = self._validate(document_type, raw_fields)
         fields = model.model_dump(mode="json")
         doc_id = f"doc_{uuid.uuid4().hex[:10]}"
         search_text = build_search_text(doc_id, document_type, fields)
-        embedding, embedding_model, semantic_status = self._embed(search_text)
+        embedding, embedding_model, semantic_status = self._embed(search_text, required=require_embedding)
         doc = StoredDocument(
             id=doc_id,
             document_type=document_type,

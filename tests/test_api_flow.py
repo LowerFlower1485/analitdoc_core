@@ -1,6 +1,10 @@
+import json
 import unittest
 
-from tests.support import ALLOWED_VIN, DELAYED_VIN, STS_FIELDS, FakeLLM, FakeOCR, STS_LINES, make_client, scan_bytes, tmp_dir
+from tests.support import (
+    ALLOWED_VIN, DELAYED_VIN, DENIED_VIN, ON_TIME_VIN, STS_FIELDS, FakeLLM, FakeOCR, STS_LINES, make_client,
+    scan_bytes, tmp_dir,
+)
 
 
 class ApiFlowTest(unittest.TestCase):
@@ -77,8 +81,17 @@ class ApiFlowTest(unittest.TestCase):
         self.confirm("СТС", STS_FIELDS)
         routes = self.client.get(f"/api/vehicles/{ALLOWED_VIN}/routes").json()
         self.assertTrue(routes["eligibility"]["allowed"])
-        self.assertEqual([r["id"] for r in routes["routes"]], ["R-001", "R-002"])
+        self.assertEqual([r["id"] for r in routes["routes"]],
+                         ["R-001", "R-002", "R-003", "R-004", "R-005", "R-006"])
         self.assertFalse(routes["routes"][0]["already_sent"])
+        status_url = f"/api/vehicles/{ALLOWED_VIN}/status"
+        status = self.client.get(status_url).json()
+        self.assertEqual(status["status"], "not_on_route")
+        self.assertIsNone(status["route_id"])
+        self.assertIsNone(status["location"])
+        self.assertIsNone(status["elapsed_minutes"])
+        self.assertEqual(status["vehicle"]["name"], "LADA PRIORA")
+        self.assertEqual(status["vehicle"]["vehicle_type"], "Легковой")
 
         sent = self.client.post(f"/api/vehicles/{ALLOWED_VIN}/dispatches", json={"route_id": "R-001"})
         self.assertEqual(sent.status_code, 201, sent.text)
@@ -89,25 +102,8 @@ class ApiFlowTest(unittest.TestCase):
 
         routes_after = self.client.get(f"/api/vehicles/{ALLOWED_VIN}/routes").json()
         self.assertTrue(routes_after["routes"][0]["already_sent"])
-        self.assertEqual(routes_after["eligibility"]["allowed"], False)  # теперь ТС в рейсе
-
-        status = self.client.get(f"/api/vehicles/{ALLOWED_VIN}/status").json()
-        self.assertEqual(status["status"], "on_time")
-        self.assertEqual(status["route_id"], "R-001")
-        self.assertIsNotNone(status["location"])
-        self.assertEqual(status["vehicle"]["name"], "LADA PRIORA")
-        self.assertEqual(status["vehicle"]["vehicle_type"], "Легковой")
-
-        self.clock.advance(3)  # 3 реальные секунды = 30 минут рейса: ТС в пути и сместилось
-        later = self.client.get(f"/api/vehicles/{ALLOWED_VIN}/status").json()
-        self.assertEqual(later["status"], "on_time")
-        self.assertNotEqual(later["location"], status["location"])
-
-        self.clock.advance(60)  # рейс завершён: ТС свободно, местоположение — пункт назначения
-        done = self.client.get(f"/api/vehicles/{ALLOWED_VIN}/status").json()
-        self.assertEqual(done["status"], "not_on_route")
-        self.assertIsNone(done["route_id"])
-        self.assertAlmostEqual(done["location"]["latitude"], 55.1028)
+        self.assertTrue(routes_after["eligibility"]["allowed"])
+        self.assertEqual(self.client.get(status_url).json(), status)
 
         log = self.client.get(f"/api/vehicles/{ALLOWED_VIN}/dispatches").json()
         self.assertEqual([d["status"] for d in log], ["sent"])
@@ -118,11 +114,47 @@ class ApiFlowTest(unittest.TestCase):
     def test_status_of_vehicle_without_documents_and_delayed_vehicle(self):
         status = self.client.get(f"/api/vehicles/{DELAYED_VIN}/status").json()
         self.assertIsNone(status["vehicle"])
-        self.assertEqual(status["status"], "not_on_route")
-        self.assertIsNone(status["location"])
+        self.assertEqual(status["status"], "delayed")
+        self.assertEqual(status["status_label"], "В пути, задерживается")
+        self.assertEqual(status["route_id"], "R-002")
+        self.assertEqual(status["location"], {"latitude": 55.5, "longitude": 37.55})
+        self.assertEqual(status["elapsed_minutes"], 40)
 
-        self.client.post(f"/api/vehicles/{DELAYED_VIN}/dispatches", json={"route_id": "R-002"})
-        self.assertEqual(self.client.get(f"/api/vehicles/{DELAYED_VIN}/status").json()["status"], "delayed")
+        dispatch = self.client.post(f"/api/vehicles/{DELAYED_VIN}/dispatches", json={"route_id": "R-001"})
+        self.assertEqual(dispatch.status_code, 422)
+        self.assertIn("R-002", dispatch.json()["error"]["details"]["reasons"][0])
+
+    def test_on_route_returns_individual_statuses_for_active_vehicles(self):
+        self.confirm("СТС", {**STS_FIELDS, "vin": ON_TIME_VIN})
+        sent = self.client.post(f"/api/vehicles/{ALLOWED_VIN}/dispatches", json={"route_id": "R-001"})
+        self.assertEqual(sent.status_code, 201)
+
+        response = self.client.get("/api/vehicles/on-route")
+        self.assertEqual(response.status_code, 200, response.text)
+        statuses = response.json()
+        self.assertEqual({item["status"] for item in statuses}, {"on_time", "delayed"})
+        by_vin = {item["vin"]: item for item in statuses}
+        self.assertNotIn(ALLOWED_VIN, by_vin)
+        self.assertIsNotNone(by_vin[ON_TIME_VIN]["vehicle"])
+        self.assertIsNone(by_vin[DELAYED_VIN]["vehicle"])
+        for vin, item in by_vin.items():
+            self.assertEqual(item, self.client.get(f"/api/vehicles/{vin}/status").json())
+
+    def test_on_route_requires_both_route_id_and_active_status(self):
+        mock_data_dir = self.tmp / "mock"
+        mock_data_dir.mkdir()
+        (mock_data_dir / "vehicles.json").write_text(json.dumps({
+            ON_TIME_VIN: {"tracking": {"status": "on_time"}},
+            ALLOWED_VIN: {"tracking": {"status": "not_on_route", "route_id": "R-001"}},
+            DELAYED_VIN: {"tracking": {"route_id": "R-002"}},
+            DENIED_VIN: {"tracking": None},
+        }), encoding="utf-8")
+        client, services, _ = make_client(self.tmp, mock_data_dir=mock_data_dir)
+        self.addCleanup(services.close)
+
+        response = client.get("/api/vehicles/on-route")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), [])
 
     def test_health_and_mock_views(self):
         health = self.client.get("/api/health").json()
@@ -132,12 +164,12 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(health["components"]["llm"]["embedding_model"]["available"], True)
         self.assertEqual(health["components"]["external_system"]["status"], "ok")
         self.assertEqual(self.client.get("/api/mock/vehicles").status_code, 200)
-        self.assertEqual(len(self.client.get("/api/mock/routes").json()), 2)
+        self.assertEqual(len(self.client.get("/api/mock/routes").json()), 6)
 
     def test_openapi_lists_api_routes(self):
         paths = self.client.get("/openapi.json").json()["paths"]
         for path in ("/api/documents/recognize", "/api/documents/confirm", "/api/vehicles/search",
-                     "/api/vehicles/{vin}/status", "/api/vehicles/{vin}/routes",
+                     "/api/vehicles/on-route", "/api/vehicles/{vin}/status", "/api/vehicles/{vin}/routes",
                      "/api/vehicles/{vin}/dispatches", "/api/health"):
             self.assertIn(path, paths)
 

@@ -3,43 +3,39 @@ import unittest
 from app.config import ROOT
 from app.integrations.external_system import ExternalSystemError
 from app.integrations.mock_external_system import MockExternalSystem
-from tests.support import ALLOWED_VIN, DELAYED_VIN, FakeClock, tmp_dir
+from tests.support import ALLOWED_VIN, DELAYED_VIN, ON_TIME_VIN, FakeClock, tmp_dir
 
 
 class MockExternalSystemTest(unittest.TestCase):
     def setUp(self):
         self.clock = FakeClock()
         self.system = MockExternalSystem(ROOT / "data" / "mock", tmp_dir() / "state",
-                               time_scale=10.0, delay_threshold_minutes=10.0, clock=self.clock)
+                                         clock=self.clock)
 
-    def test_position_moves_with_time_scale(self):
+    def test_dispatch_does_not_change_tracking(self):
+        before = self.system.get_tracking(ALLOWED_VIN)
+        self.assertEqual(before.status, "not_on_route")
         self.system.dispatch(ALLOWED_VIN, "R-001")
-        self.assertEqual(self.system.get_tracking(ALLOWED_VIN).status, "on_time")
-        self.clock.advance(6)  # 6 реальных секунд = 60 минут рейса
-        tracking = self.system.get_tracking(ALLOWED_VIN)
-        self.assertEqual(tracking.elapsed_minutes, 60.0)
-        self.assertTrue(55.251 < tracking.latitude < 55.427)  # между точками 55 и 75 минутами
+        self.assertEqual(self.system.get_tracking(ALLOWED_VIN), before)
 
-    def test_after_arrival_vehicle_is_free_again_at_destination(self):
-        self.system.dispatch(ALLOWED_VIN, "R-001")
-        self.clock.advance(13)  # 130 минут > 95 минут плана
-        tracking = self.system.get_tracking(ALLOWED_VIN)
-        self.assertEqual(tracking.status, "not_on_route")
-        self.assertIsNone(tracking.route_id)
-        self.assertAlmostEqual(tracking.latitude, 55.1028)  # последнее известное место — пункт назначения
-        self.system.dispatch(ALLOWED_VIN, "R-002")          # и его снова можно отправить
-
-    def test_delay_shifts_position_and_marks_status(self):
-        self.system.dispatch(DELAYED_VIN, "R-002")
-        self.clock.advance(6)  # 60 минут минус 25 минут отставания
-        tracking = self.system.get_tracking(DELAYED_VIN)
-        self.assertEqual(tracking.status, "delayed")
-        self.assertEqual(tracking.elapsed_minutes, 35.0)
+    def test_tracking_is_static_and_independent_of_dispatch_file(self):
+        for vin, status, route_id, latitude, longitude, minutes in (
+            (ON_TIME_VIN, "on_time", "R-001", 55.5240, 38.0200, 35),
+            (DELAYED_VIN, "delayed", "R-002", 55.5000, 37.5500, 40),
+        ):
+            with self.subTest(vin=vin):
+                tracking = self.system.get_tracking(vin)
+                self.assertEqual(tracking.status, status)
+                self.assertEqual(tracking.route_id, route_id)
+                self.assertEqual((tracking.latitude, tracking.longitude), (latitude, longitude))
+                self.assertEqual(tracking.elapsed_minutes, minutes)
+                self.clock.advance(3600)
+                self.system.state_file.write_text("invalid JSON", encoding="utf-8")
+                self.assertEqual(self.system.get_tracking(vin), tracking)
 
     def test_vehicle_in_transit_cannot_be_dispatched_again(self):
-        self.system.dispatch(ALLOWED_VIN, "R-001")
         with self.assertRaises(ExternalSystemError):
-            self.system.dispatch(ALLOWED_VIN, "R-002")
+            self.system.dispatch(ON_TIME_VIN, "R-002")
 
     def test_unknown_vehicle_and_route(self):
         self.assertIsNone(self.system.get_tracking("UNKNOWN0000000000"))

@@ -68,6 +68,7 @@ python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 | `GET /api/vehicles/{vin}` | Базовая информация о ТС по документам |
 | `GET /api/vehicles/{vin}/documents` | Все документы ТС для просмотра |
 | `GET /api/vehicles/{vin}/status` | Статус: `not_on_route` (не в пути), `on_time` (в пути по графику), `delayed` (в пути, задерживается) и местоположение |
+| `GET /api/vehicles/on-route` | Массив статусов ТС, которые находятся на маршруте |
 | `GET /api/vehicles/{vin}/routes` | Допуск к отправке, список маршрутов, признак `already_sent` |
 | `POST /api/vehicles/{vin}/dispatches` | Отправка на маршрут `{"route_id": "R-001"}` (201; 409 — уже отправлено) |
 | `GET /api/vehicles/{vin}/dispatches` | Журнал отправок ТС в этом приложении |

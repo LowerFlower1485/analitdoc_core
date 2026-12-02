@@ -45,11 +45,11 @@ def build_services(
     ocr_factory: Optional[Callable[[], Any]] = None,
     external_system: Optional[ExternalSystem] = None,
     clock: Optional[Callable[[], datetime]] = None,
+    migrate_db: bool = True,
 ) -> Services:
     """llm, ocr_factory, external_system и clock подменяются в тестах; по умолчанию — реальные реализации."""
-    settings.storage_dir.mkdir(parents=True, exist_ok=True)
     clock = clock or utc_now  # create_app передаёт None, если часы не подменены
-    db = Database(settings.db_path)
+    db = Database(settings.db_path, migrate=migrate_db)
     llm = llm or OllamaLLM(
         host=settings.ollama_host,
         chat_model=settings.llm_model,
@@ -74,8 +74,6 @@ def build_services(
     external = external_system or MockExternalSystem(
         settings.mock_data_dir,
         settings.mock_state_dir,
-        time_scale=settings.mock_time_scale,
-        delay_threshold_minutes=settings.delay_threshold_minutes,
         clock=clock,
     )
     docs = DocumentRepository(db)
