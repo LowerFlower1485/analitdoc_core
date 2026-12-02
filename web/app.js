@@ -1,30 +1,29 @@
-const scanForm = document.querySelector('#scan-form');
-const reviewForm = document.querySelector('#review-form');
-const scanStatus = document.querySelector('#scan-status');
-const reviewStatus = document.querySelector('#review-status');
-const trackingStatus = document.querySelector('#tracking-status');
-const review = document.querySelector('#review');
-const result = document.querySelector('#result');
-const waybillSection = document.querySelector('#waybill');
-const fieldsContainer = document.querySelector('#review-fields');
-const preview = document.querySelector('#scan-preview');
-const trackButton = document.querySelector('#track');
-const canvas = document.querySelector('#route');
+// Демо-страница поверх API. Будет заменена React-приложением; логика здесь намеренно простая.
+const $ = selector => document.querySelector(selector);
+const scanForm = $('#scan-form');
+const reviewForm = $('#review-form');
+const reviewFields = $('#review-fields');
+const preview = $('#scan-preview');
+const canvas = $('#route');
+const routeSelect = $('#route-select');
 
 let documentType;
-let confirmedDocument;
-let waybill;
+let draft;            // ответ recognize: поля, scan_sha256, confidence_score
 let previewUrl;
-let trackingRun = 0;
-let trackingTimer;
+let currentVin;       // VIN открытого ТС
+let routes = [];      // маршруты из /api/vehicles/{vin}/routes
+let trail = [];       // точки, полученные от /status
+let statusRun = 0;
+let statusTimer;
 
 async function request(path, options) {
   const response = await fetch(path, options);
+  const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(typeof body.detail === 'string' ? body.detail : 'Не удалось обработать запрос.');
+    const message = body.error?.message ?? (typeof body.detail === 'string' ? body.detail : 'Не удалось выполнить запрос.');
+    throw new Error(message);
   }
-  return response.json();
+  return body;
 }
 
 function showStatus(element, message, error = false) {
@@ -32,19 +31,36 @@ function showStatus(element, message, error = false) {
   element.classList.toggle('error', error);
 }
 
-function resetResult() {
-  trackingRun += 1;
-  clearTimeout(trackingTimer);
-  result.hidden = true;
-  waybillSection.hidden = true;
-  confirmedDocument = null;
-  waybill = null;
-}
+// ---------------------------------------------------------------- поиск
+$('#search-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const q = new FormData(event.target).get('q').trim();
+  const list = $('#search-results');
+  list.replaceChildren();
+  showStatus($('#search-status'), 'Ищем…');
+  try {
+    const data = await request(`/api/vehicles/search?q=${encodeURIComponent(q)}`);
+    const semantic = data.semantic.status === 'no_embeddings'
+      ? ' Семантический поиск недоступен: документы без эмбеддингов.' : '';
+    showStatus($('#search-status'), `Найдено ТС: ${data.count}.${semantic}`);
+    for (const item of data.vehicles) {
+      const li = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = `${item.name ?? 'Без названия'} · ${item.vin ?? 'без VIN'} · ${item.plate_number ?? ''}`;
+      button.addEventListener('click', () => loadVehicle(item.vin));
+      li.append(button);
+      list.append(li);
+    }
+  } catch (error) {
+    showStatus($('#search-status'), error.message, true);
+  }
+});
 
+// ---------------------------------------------------------------- скан
 function resetReview() {
-  review.hidden = true;
-  resetResult();
-  showStatus(scanStatus, '');
+  $('#review').hidden = true;
+  showStatus($('#scan-status'), '');
   if (previewUrl) {
     URL.revokeObjectURL(previewUrl);
     previewUrl = null;
@@ -53,7 +69,7 @@ function resetReview() {
 }
 
 function renderFields(fields, schema) {
-  fieldsContainer.replaceChildren();
+  reviewFields.replaceChildren();
   for (const [name, property] of Object.entries(schema)) {
     const type = property.anyOf?.find(option => option.type !== 'null')?.type ?? property.type;
     const label = document.createElement('label');
@@ -73,13 +89,13 @@ function renderFields(fields, schema) {
       input.value = fields[name] ?? '';
     }
     label.append(input);
-    fieldsContainer.append(label);
+    reviewFields.append(label);
   }
 }
 
 function readFields() {
   const fields = {};
-  for (const input of fieldsContainer.querySelectorAll('input, textarea')) {
+  for (const input of reviewFields.querySelectorAll('input, textarea')) {
     const value = input.value.trim();
     if (input.dataset.valueType === 'array') {
       fields[input.name] = value ? value.split('\n').map(line => line.trim()).filter(Boolean) : null;
@@ -99,110 +115,205 @@ scanForm.addEventListener('submit', async event => {
   const controls = [...scanForm.elements];
   resetReview();
   controls.forEach(control => { control.disabled = true; });
-  showStatus(scanStatus, 'Распознаём скан…');
+  showStatus($('#scan-status'), 'Распознаём скан… это может занять несколько минут.');
   try {
-    const data = await request('/api/documents/recognize', {method: 'POST', body: formData});
-    documentType = data.document_type;
-    renderFields(data.fields, data.field_schema);
+    draft = await request('/api/documents/recognize', {method: 'POST', body: formData});
+    documentType = draft.document_type;
+    renderFields(draft.fields, draft.field_schema);
     previewUrl = URL.createObjectURL(formData.get('scan'));
     preview.src = previewUrl;
-    showStatus(scanStatus, '');
-    showStatus(reviewStatus, '');
-    review.hidden = false;
-    document.querySelector('#review-heading').focus();
+    showStatus($('#scan-status'), '');
+    $('#review').hidden = false;
+    $('#review-heading').focus();
   } catch (error) {
-    showStatus(scanStatus, error.message, true);
+    showStatus($('#scan-status'), error.message, true);
   } finally {
     controls.forEach(control => { control.disabled = false; });
   }
-});
-
-reviewForm.addEventListener('input', () => {
-  resetResult();
-  showStatus(reviewStatus, '');
 });
 
 reviewForm.addEventListener('submit', async event => {
   event.preventDefault();
-  const reviewData = {document_type: documentType, fields: readFields()};
-  const controls = [...reviewForm.elements, ...scanForm.elements];
+  const controls = [...reviewForm.elements];
   controls.forEach(control => { control.disabled = true; });
-  resetResult();
-  showStatus(reviewStatus, 'Проверяем допуск…');
+  showStatus($('#review-status'), 'Сохраняем…');
   try {
-    const data = await request('/api/documents/confirm', {
+    const saved = await request('/api/documents/confirm', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(reviewData),
+      body: JSON.stringify({
+        document_type: documentType,
+        fields: readFields(),
+        scan_sha256: draft.scan_sha256,
+        confidence_score: draft.confidence_score,
+      }),
     });
-    confirmedDocument = data.document;
-    waybill = data.waybill;
-    document.querySelector('#admission').textContent = data.admission.allowed
-      ? 'ТС допущено к тестовому рейсу.'
-      : `Допуск не выдан. ${data.admission.reason}`;
-    if (waybill) {
-      document.querySelector('#waybill-number').textContent = `Путевой лист № ${waybill.number}`;
-      document.querySelector('#route-endpoints').textContent = `${waybill.start.name} → ${waybill.destination.name}`;
-      trackButton.disabled = false;
-      trackButton.textContent = 'Начать отслеживание';
-      showStatus(trackingStatus, '');
-      drawRoute([]);
-      waybillSection.hidden = false;
-    }
-    showStatus(reviewStatus, '');
-    result.hidden = false;
-    document.querySelector('#result-heading').focus();
+    showStatus($('#review-status'), `Документ сохранён (${saved.document.id}).`);
+    await loadVehicle(saved.document.vin, saved.document);
   } catch (error) {
-    showStatus(reviewStatus, error.message, true);
+    showStatus($('#review-status'), error.message, true);
   } finally {
     controls.forEach(control => { control.disabled = false; });
   }
 });
 
-document.querySelector('#download-json').addEventListener('click', () => {
-  const file = new Blob([JSON.stringify(confirmedDocument, null, 2) + '\n'], {type: 'application/json'});
+// ---------------------------------------------------------------- ТС
+async function loadVehicle(vin, savedDocument = null) {
+  statusRun += 1;
+  clearTimeout(statusTimer);
+  trail = [];
+  $('#vehicle').hidden = false;
+  $('#download-json').hidden = !savedDocument;
+  $('#download-json').onclick = () => downloadJson(savedDocument);
+  $('#dispatch-status').textContent = '';
+
+  try {
+    const [summary, docs, routeData] = await Promise.all([
+      request(`/api/vehicles/${encodeURIComponent(vin)}`),
+      request(`/api/vehicles/${encodeURIComponent(vin)}/documents`),
+      request(`/api/vehicles/${encodeURIComponent(vin)}/routes`),
+    ]);
+    $('#vehicle-summary').textContent =
+      `${summary.name ?? 'Без названия'} · VIN ${summary.vin} · госномер ${summary.plate_number ?? '—'} · владелец ${summary.owner_name ?? '—'}`;
+    currentVin = vin;
+    renderDocuments(docs);
+    renderRoutes(routeData);
+    $('#vehicle').scrollIntoView({behavior: 'smooth'});
+    $('#vehicle-heading').focus();
+    await refreshStatus();
+  } catch (error) {
+    showStatus($('#dispatch-status'), error.message, true);
+  }
+}
+
+function renderDocuments(docs) {
+  const list = $('#vehicle-documents');
+  list.replaceChildren();
+  for (const doc of docs) {
+    const li = document.createElement('li');
+    li.textContent = `${doc.document_type}: ${doc.fields.plate_number ?? doc.fields.series_number ?? doc.id}`;
+    list.append(li);
+  }
+}
+
+function downloadJson(savedDocument) {
+  const file = new Blob([JSON.stringify(savedDocument, null, 2) + '\n'], {type: 'application/json'});
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;
   link.download = 'document.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function renderRoutes(data) {
+  routes = data.routes;
+  const eligibility = data.eligibility;
+  const parts = [];
+  parts.push(eligibility.allowed ? 'ТС допущено к отправке.' : `Отправка запрещена: ${eligibility.reasons.join(' ')}`);
+  if (eligibility.warnings.length) parts.push(`Предупреждение: ${eligibility.warnings.join(' ')}`);
+  $('#eligibility').textContent = parts.join(' ');
+
+  routeSelect.replaceChildren();
+  for (const route of routes) {
+    const option = document.createElement('option');
+    option.value = route.id;
+    option.textContent = route.already_sent ? `${route.name} (уже отправлено)` : route.name;
+    option.disabled = route.already_sent;
+    routeSelect.append(option);
+  }
+  $('#send-route').disabled = !eligibility.allowed || routes.length === 0;
+  drawRoute(selectedRoute(), []);
+}
+
+function selectedRoute() {
+  return routes.find(route => route.id === routeSelect.value) ?? routes[0];
+}
+
+routeSelect.addEventListener('change', () => drawRoute(selectedRoute(), trail));
+
+$('#send-route').addEventListener('click', async () => {
+  const route = selectedRoute();
+  if (!route || !currentVin) return;
+  const button = $('#send-route');
+  button.disabled = true;
+  showStatus($('#dispatch-status'), 'Отправляем…');
+  try {
+    const result = await request(`/api/vehicles/${encodeURIComponent(currentVin)}/dispatches`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({route_id: route.id}),
+    });
+    showStatus($('#dispatch-status'), `Отправлено на маршрут «${route.name}». Номер в 1С: ${result.external_dispatch_id}.`);
+    trail = [];
+    await loadVehicle(currentVin);
+  } catch (error) {
+    showStatus($('#dispatch-status'), error.message, true);
+    button.disabled = false;
+  }
 });
 
-function drawRoute(points) {
+$('#refresh-status').addEventListener('click', () => refreshStatus());
+
+async function refreshStatus() {
+  if (!currentVin) return;
+  const run = ++statusRun;
+  const vin = currentVin;
+  clearTimeout(statusTimer);
+  try {
+    const data = await request(`/api/vehicles/${encodeURIComponent(vin)}/status`);
+    if (run !== statusRun) return;
+    let text = data.status_label;
+    if (data.location) {
+      trail.push(data.location);
+      text += `. Местоположение: ${data.location.latitude.toFixed(4)}, ${data.location.longitude.toFixed(4)}`;
+      text += `. В пути ${data.elapsed_minutes} мин (по моку).`;
+      drawRoute(routes.find(route => route.id === data.route_id) ?? selectedRoute(), trail);
+    }
+    showStatus($('#tracking-status'), text);
+    if (data.status === 'on_time' || data.status === 'delayed') {
+      statusTimer = setTimeout(() => refreshStatus(), 3000);
+    }
+  } catch (error) {
+    if (run === statusRun) showStatus($('#tracking-status'), error.message, true);
+  }
+}
+
+function drawRoute(route, points) {
   const context = canvas.getContext('2d');
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  if (!route) return;
   const padding = 38;
-  const {start, destination} = waybill;
-  const bounds = [start, destination, ...points];
-  const minLat = Math.min(...bounds.map(point => point.latitude));
-  const maxLat = Math.max(...bounds.map(point => point.latitude));
-  const minLon = Math.min(...bounds.map(point => point.longitude));
-  const maxLon = Math.max(...bounds.map(point => point.longitude));
-  const meanLatitude = (minLat + maxLat) * Math.PI / 360;
-  const lonScale = Math.cos(meanLatitude);
+  const bounds = [route.start, route.destination, ...route.points, ...points];
+  const minLat = Math.min(...bounds.map(p => p.latitude));
+  const maxLat = Math.max(...bounds.map(p => p.latitude));
+  const minLon = Math.min(...bounds.map(p => p.longitude));
+  const maxLon = Math.max(...bounds.map(p => p.longitude));
+  const lonScale = Math.cos((minLat + maxLat) * Math.PI / 360);
   const scale = Math.min(
     (canvas.width - 2 * padding) / Math.max((maxLon - minLon) * lonScale, 0.001),
     (canvas.height - 2 * padding) / Math.max(maxLat - minLat, 0.001),
   );
-  const project = point => [
-    canvas.width / 2 + (point.longitude - (maxLon + minLon) / 2) * lonScale * scale,
-    canvas.height / 2 - (point.latitude - (maxLat + minLat) / 2) * scale,
+  const project = p => [
+    canvas.width / 2 + (p.longitude - (maxLon + minLon) / 2) * lonScale * scale,
+    canvas.height / 2 - (p.latitude - (maxLat + minLat) / 2) * scale,
   ];
-
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  context.lineWidth = 4;
-  context.lineCap = 'round';
-  if (points.length) {
+  const line = (list, color) => {
+    if (!list.length) return;
     context.beginPath();
-    context.moveTo(...project(points[0]));
-    for (const point of points.slice(1)) context.lineTo(...project(point));
-    context.strokeStyle = '#186d61';
+    context.moveTo(...project(list[0]));
+    for (const p of list.slice(1)) context.lineTo(...project(p));
+    context.strokeStyle = color;
+    context.lineWidth = 4;
+    context.lineCap = 'round';
     context.stroke();
-  }
-  for (const [point, color, radius] of [[start, '#29435b', 6], [destination, '#29435b', 6]]) {
+  };
+  line(route.points, '#b9c9d1');   // весь маршрут
+  line(points, '#186d61');         // пройденный путь
+  for (const p of [route.start, route.destination]) {
     context.beginPath();
-    context.arc(...project(point), radius, 0, 2 * Math.PI);
-    context.fillStyle = color;
+    context.arc(...project(p), 6, 0, 2 * Math.PI);
+    context.fillStyle = '#29435b';
     context.fill();
   }
   if (points.length) {
@@ -210,51 +321,12 @@ function drawRoute(points) {
     context.arc(...project(points[points.length - 1]), 9, 0, 2 * Math.PI);
     context.fillStyle = '#186d61';
     context.fill();
-    context.strokeStyle = '#fff';
-    context.stroke();
   }
   context.fillStyle = '#29435b';
   context.font = '16px system-ui';
   context.textAlign = 'center';
-  for (const point of [start, destination]) {
-    const [x, y] = project(point);
-    context.fillText(point.name, x, y - 15);
+  for (const p of [route.start, route.destination]) {
+    const [x, y] = project(p);
+    context.fillText(p.name, x, y - 15);
   }
 }
-
-trackButton.addEventListener('click', () => {
-  const run = ++trackingRun;
-  const tripId = waybill.trip_id;
-  const points = [];
-  trackButton.disabled = true;
-  drawRoute(points);
-  showStatus(trackingStatus, 'Ожидаем координаты ТС…');
-
-  async function updatePosition(offset) {
-    try {
-      const data = await request(`/api/trips/${encodeURIComponent(tripId)}/positions?offset=${offset}`);
-      if (run !== trackingRun) return;
-      if (data.position) {
-        const {latitude, longitude, elapsed_minutes: minutes} = data.position;
-        points.push(data.position);
-        drawRoute(points);
-        const coordinates = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
-        showStatus(trackingStatus, data.complete
-          ? `Рейс завершён за ${minutes} мин. ТС прибыло в пункт назначения.`
-          : `Местоположение ТС: ${coordinates}. В пути ${minutes} мин.`);
-      }
-      if (!data.complete) {
-        trackingTimer = setTimeout(() => updatePosition(data.next_offset), 1200);
-        return;
-      }
-      trackButton.textContent = 'Повторить отслеживание';
-    } catch (error) {
-      if (run !== trackingRun) return;
-      showStatus(trackingStatus, error.message, true);
-      trackButton.textContent = 'Запустить заново';
-    }
-    trackButton.disabled = false;
-  }
-
-  updatePosition(0);
-});

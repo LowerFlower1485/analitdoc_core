@@ -9,16 +9,12 @@
 
 Полностью автономно (on-premises), без внешних API.
 """
-import json
 import logging
 import re
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-try:
-    import ollama
-except ImportError:  # pragma: no cover
-    ollama = None
+from .errors import ExtractionError, LLMError
 
 logger = logging.getLogger("FieldExtractor")
 
@@ -305,43 +301,13 @@ DOCUMENT_SCHEMAS = {"ПТС": PTSSchema, "СТС": STSSchema, "ЭПТС": EPTSSc
 
 
 class FieldExtractor:
-    def __init__(self, model_name: str = "qwen2.5:7b", *, allow_fallback: bool = True):
-        self.model_name = model_name
-        self.allow_fallback = allow_fallback
-        if allow_fallback:
-            self._ensure_model()
+    """Извлекает поля: ЭПТС — детерминированным парсером, ПТС/СТС — через LLM по JSON-схеме.
 
-    def _ensure_model(self):
-        """Автоматически выбирает доступную модель qwen2.5 из ollama.list()."""
-        if ollama is None:
-            logger.warning("Библиотека ollama не установлена. Извлечение будет работать в режиме заглушки.")
-            return
-        try:
-            available = self._parse_model_list(ollama.list())
-            logger.info(f"Доступные модели Ollama: {available}")
-            if self.model_name in available:
-                return
-            qwen_variants = [m for m in available if "qwen2.5" in m.lower() or "qwen2" in m.lower()]
-            if qwen_variants:
-                self.model_name = qwen_variants[0]
-                logger.info(f"Выбрана доступная модель qwen: {self.model_name}")
-            elif available:
-                self.model_name = available[0]
-                logger.info(f"Выбрана первая доступная модель Ollama: {self.model_name}")
-        except Exception as e:
-            logger.warning(f"Не удалось получить список моделей Ollama ({e}). Используется: {self.model_name}")
+    Ошибки не маскируются: если LLM недоступна или вернула мусор, поднимается ExtractionError.
+    """
 
-    @staticmethod
-    def _parse_model_list(response) -> List[str]:
-        if response is None:
-            return []
-        if hasattr(response, "models"):
-            return [getattr(m, "model", str(m)) for m in response.models]
-        if isinstance(response, dict) and "models" in response:
-            return [m.get("model", "") if isinstance(m, dict) else getattr(m, "model", "") for m in response["models"]]
-        if isinstance(response, list):
-            return [m.get("model", "") if isinstance(m, dict) else getattr(m, "model", "") for m in response]
-        return []
+    def __init__(self, llm=None):
+        self.llm = llm  # экземпляр core.llm.OllamaLLM (нужен только для ПТС и СТС)
 
     @staticmethod
     def _system_prompt(doc_type: str) -> str:
@@ -371,34 +337,19 @@ class FieldExtractor:
         *,
         document_type: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """
-        Извлекает структурированные поля по схеме, соответствующей типу документа:
-        1) ЭПТС -> fast-path парсер (без LLM);
-        2) СТС/ПТС -> локальная LLM с JSON-схемой нужного типа;
-        3) детерминированный поиск VIN в OCR.
-        """
         context = grouped_lines if grouped_lines is not None else [l.get("text", "") for l in ocr_lines]
         if document_type is not None and document_type not in DOCUMENT_SCHEMAS:
             raise ValueError(f"Неизвестный тип документа: {document_type}")
         doc_type = document_type or detect_document_type(context)
-        raw_text = "\n".join(context)
 
-        # 1) Fast-path для выписок ЭПТС
         if doc_type == "ЭПТС":
             data = parse_epts_fastpath(context)
-            data["document_type"] = "ЭПТС"
-            logger.info("Fast-path: выписка ЭПТС извлечена детерминированным парсером (без LLM).")
-            return self._postprocess(data, context)
-
-        schema_cls = DOCUMENT_SCHEMAS.get(doc_type, BaseVehicleSchema)
-
-        # 2) Локальная LLM по схеме нужного типа
-        if ollama is None:
-            if not self.allow_fallback:
-                raise RuntimeError("Для извлечения полей ПТС и СТС нужен Ollama.")
-            data = self._dummy_fields(doc_type)
+            logger.info("ЭПТС извлечена детерминированным парсером (без LLM).")
         else:
-            data = self._extract_local(raw_text, schema_cls, doc_type)
+            if self.llm is None:
+                raise ExtractionError("Для извлечения полей ПТС и СТС не настроена языковая модель.")
+            raw_text = "\n".join(context)
+            data = self._extract_with_llm(raw_text, DOCUMENT_SCHEMAS[doc_type], doc_type)
 
         data["document_type"] = doc_type
         return self._postprocess(data, context)
@@ -414,45 +365,22 @@ class FieldExtractor:
             data["chassis_number"] = None
         return data
 
-    def _extract_local(self, raw_text: str, schema_cls, doc_type: str) -> Dict[str, Any]:
+    def _extract_with_llm(self, raw_text: str, schema_cls, doc_type: str) -> Dict[str, Any]:
         prompt = f"Распознанный текст документа:\n{raw_text}\n\nИзвлеки структурированные данные:"
         try:
-            response = ollama.chat(
-                model=self.model_name,
-                messages=[
-                    {"role": "system", "content": self._system_prompt(doc_type)},
-                    {"role": "user", "content": prompt},
-                ],
-                format=schema_cls.model_json_schema(),
-                options={"temperature": 0.0},
-                keep_alive="30m",
+            parsed = self.llm.chat_json(
+                system=self._system_prompt(doc_type),
+                user=prompt,
+                schema=schema_cls.model_json_schema(),
             )
-            parsed = json.loads(response.message.content)
-            # Нормализация: строки "null"/"None"/"" -> None (LLM иногда отдаёт их для пустых полей)
-            parsed = {
-                k: (None if isinstance(v, str) and v.strip().lower() in ("null", "none", "") else v)
-                for k, v in parsed.items()
-            }
+        except LLMError as e:
+            raise ExtractionError(f"Не удалось извлечь поля через языковую модель: {e}") from e
+        # LLM иногда отдаёт строки "null"/"None" вместо пустых значений
+        parsed = {
+            k: (None if isinstance(v, str) and v.strip().lower() in ("null", "none", "") else v)
+            for k, v in parsed.items()
+        }
+        try:
             return schema_cls(**parsed).model_dump()
-        except Exception as e:
-            if not self.allow_fallback:
-                raise RuntimeError(
-                    f"Не удалось извлечь поля. Проверьте, что Ollama запущен и модель {self.model_name} доступна."
-                ) from e
-            logger.error(f"Ошибка при извлечении полей через Ollama: {e}")
-            return schema_cls().model_dump()
-
-    @staticmethod
-    def _dummy_fields(doc_type: str) -> Dict[str, Any]:
-        if doc_type == "СТС":
-            return STSSchema(
-                vin="XTA217030G1234567", vehicle_model="LADA PRIORA",
-                manufacture_year=2021, color="Белый", plate_number="А123ВС777",
-                owner_name="Иванов Иван Иванович",
-            ).model_dump()
-        if doc_type == "ПТС":
-            return PTSSchema(
-                vin="XTA217030G1234567", vehicle_model="LADA PRIORA",
-                manufacture_year=2021,
-            ).model_dump()
-        return BaseVehicleSchema().model_dump()
+        except ValidationError as e:
+            raise ExtractionError(f"Ответ модели не соответствует схеме {doc_type}: {e.errors()[0]['msg']}") from e
