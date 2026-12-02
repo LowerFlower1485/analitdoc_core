@@ -1,43 +1,36 @@
-"""Вычислительное ядро системы интеллектуальной обработки автомобильных документов."""
-import sys
-import logging
-
-# Корректный вывод кириллицы в консоли Windows
-for _stream in (sys.stdout, sys.stderr):
-    if hasattr(_stream, "reconfigure"):
-        try:
-            _stream.reconfigure(encoding="utf-8")
-        except Exception:
-            pass
-
-# Единая настройка логирования для всего ядра
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+"""Вычислительное ядро: OCR, извлечение полей, клиент LLM. Без HTTP и БД."""
+from .errors import (
+    CoreError,
+    ExtractionError,
+    LLMError,
+    LLMResponseError,
+    LLMTimeoutError,
+    LLMUnavailableError,
+    OCRError,
+    OCRUnavailableError,
 )
-
-from .ocr_engine import OCREngine
 from .extractor import (
+    DOCUMENT_SCHEMAS,
+    BaseVehicleSchema,
+    EPTSSchema,
     FieldExtractor,
-    VehicleDocumentSchema,
-    normalize_vin,
-    find_vin_in_lines,
+    PTSSchema,
+    STSSchema,
     compute_confidence_score,
+    detect_document_type,
+    find_vin_in_lines,
+    is_valid_vin,
+    normalize_plate,
+    normalize_vin,
     parse_epts_fastpath,
-    is_epts_vypiska,
 )
-from .rag_engine import LocalRAGEngine
-from .pipeline import DocumentPipeline
+from .llm import OllamaLLM
+from .ocr_engine import OCREngine
 
 __all__ = [
-    "OCREngine",
-    "FieldExtractor",
-    "VehicleDocumentSchema",
-    "normalize_vin",
-    "find_vin_in_lines",
-    "compute_confidence_score",
-    "parse_epts_fastpath",
-    "is_epts_vypiska",
-    "LocalRAGEngine",
-    "DocumentPipeline",
+    "CoreError", "ExtractionError", "LLMError", "LLMResponseError", "LLMTimeoutError",
+    "LLMUnavailableError", "OCRError", "OCRUnavailableError",
+    "DOCUMENT_SCHEMAS", "BaseVehicleSchema", "EPTSSchema", "FieldExtractor", "PTSSchema", "STSSchema",
+    "compute_confidence_score", "detect_document_type", "find_vin_in_lines", "is_valid_vin",
+    "normalize_plate", "normalize_vin", "parse_epts_fastpath", "OllamaLLM", "OCREngine",
 ]

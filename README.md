@@ -1,36 +1,127 @@
 # AnalitDoc Core
 
-Автономное (on-premises) вычислительное ядро системы интеллектуальной обработки
-автомобильных документов (ПТС, ЭПТС, СТС): OCR, извлечение структурированных полей
-и семантический поиск по архиву.
+Сервис распознавания автомобильных документов (ПТС, СТС, выписка из ЭПТС) и работы с ТС:
+поиск по документам, допуск и отправка на маршрут, статус на маршруте.
 
-## Стек
+Распознавание: PaddleOCR + локальная LLM (Ollama, `qwen2.5:3b`). Поиск: структурные фильтры и гибрид
+«лексика + семантика» (эмбеддинги `bge-m3`). Внешняя система (состояние ТС и ТО, маршруты, отправка) пока замокана файлами в `data/mock/`.
 
-| Этап | Технология |
-|------|-----------|
-| OCR | PaddleOCR 3.7 (`engine="onnxruntime"`) + OpenCV-предобработка |
-| Экстракция полей | Ollama (`qwen2.5`) + детерминированный fast-path парсер, Pydantic v2 |
-| Хранение / поиск | SQLite + Ollama (`bge-m3`), гибридный поиск (SQL + векторы) |
-
-Полностью локально, без внешних API.
-
-## Модули (`core/`)
-
-- `ocr_engine.py` — `OCREngine`: предобработка (ресайз, CLAHE, подавление синего канала), OCR, группировка строк.
-- `extractor.py` — `FieldExtractor` + `VehicleDocumentSchema`: извлечение полей (VIN, госномер, модель, собственник…), `confidence_score`.
-- `rag_engine.py` — `LocalRAGEngine`: SQLite-хранилище, дедупликация по VIN/хэшу, гибридный поиск.
-- `pipeline.py` — `DocumentPipeline`: оркестратор `process_document()`.
+Справочник моделей документов, хранения в БД и форматов ответов для фронтенда — [SPEC.md](SPEC.md).
 
 ## Запуск
 
-```powershell
-.\venv\Scripts\python.exe test_run.py      # smoke-тест на test_data/sample.jpg
-.\venv\Scripts\python.exe stress_test.py   # бенчмарк и стресс-тест
+Нужны Python 3.11+ и Ollama.
+
+```sh
+python -m pip install -r requirements.txt
+ollama pull qwen2.5:3b
+ollama pull bge-m3          # нужна для семантического поиска (q=...)
+python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
-## Требования
+Интерфейс: <http://127.0.0.1:8000>. Swagger: <http://127.0.0.1:8000/docs>.
+Первое распознавание дольше остальных: PaddleOCR загружает модели при первом обращении.
 
-- Python 3.11
-- Пакеты: `paddleocr`, `onnxruntime`, `opencv-python`, `pydantic` v2, `ollama`, `numpy`
-- Модели Ollama: `qwen2.5:3b` (экстракция), `bge-m3` (эмбеддинги)
-- Модели PaddleOCR: `PP-OCRv5_mobile_det`, `eslav_PP-OCRv5_mobile_rec`
+## Настройка (переменные окружения)
+
+| Переменная | По умолчанию | Назначение |
+| --- | --- | --- |
+| `OLLAMA_HOST` | `http://127.0.0.1:11434` | Адрес Ollama |
+| `ANALITDOC_LLM_MODEL` | `qwen2.5:3b` | Модель для полей ПТС и СТС |
+| `ANALITDOC_EMBEDDING_MODEL` | `bge-m3` | Модель эмбеддингов для поиска |
+| `ANALITDOC_LLM_TIMEOUT_SEC` | `300` | Таймаут одного обращения к Ollama |
+| `ANALITDOC_RECOGNITION_TIMEOUT_SEC` | `300` | Таймаут распознавания скана (OCR + LLM) |
+| `ANALITDOC_MAX_OUTPUT_TOKENS` | `1024` | Лимит ответа LLM (защита от зацикливания) |
+| `ANALITDOC_SEMANTIC_MIN_SCORE` | `0.45` | Минимальное косинусное сходство для семантического совпадения |
+| `ANALITDOC_STORAGE_DIR` | `storage/` | БД и состояние моков |
+| `ANALITDOC_MOCK_DATA_DIR` | `data/mock/` | Исходные данные мока внешней системы |
+| `ANALITDOC_MOCK_TIME_SCALE` | `10` | Минут рейса за одну реальную секунду |
+| `ANALITDOC_DELAY_THRESHOLD_MIN` | `10` | Отставание, с которого ТС «задерживается» |
+| `ANALITDOC_MOCK_VIEWS` | `1` | Тестовые эндпоинты `/api/mock/*` (0 — выключить) |
+
+## Поток работы
+
+1. `POST /api/documents/recognize` — скан → черновик полей (ничего не сохраняет). Если выбранный тип не совпал с типом по тексту скана, в ответе есть `warnings`. Если на фото два документа рядом (две стороны СТС), они распознаются по отдельности.
+2. Оператор проверяет поля.
+3. `POST /api/documents/confirm` — сохраняет документ. Каждый документ хранится отдельной записью,
+   документы разных типов одного ТС не перетираются. Повторно сохранить тот же скан нельзя (409).
+4. `GET /api/vehicles/search` — поиск ТС, `GET /api/vehicles/{vin}/documents` — документы ТС.
+5. `GET /api/vehicles/{vin}/routes` — допуск (по состоянию ТС во внешней системе и правилам приложения) и маршруты из внешней системы.
+6. `POST /api/vehicles/{vin}/dispatches` — отправка на маршрут. Факт отправки пишется во внешнюю систему (мок),
+   а в БД приложения — только запись в журнал, чтобы не отправить ТС на тот же маршрут повторно.
+7. `GET /api/vehicles/{vin}/status` — статус на маршруте и местоположение из внешней системы.
+
+## Эндпоинты
+
+| Метод и путь | Назначение |
+| --- | --- |
+| `POST /api/documents/recognize` | Распознавание скана, возвращает черновик полей и `scan_sha256` |
+| `POST /api/documents/confirm` | Сохранение проверенного документа (201) |
+| `GET /api/documents/{id}` | Один документ |
+| `GET /api/vehicles/search` | Поиск: `q` (текст), `vin`, `plate_number`, `owner_name`, `document_type`, `limit` |
+| `GET /api/vehicles/{vin}` | Базовая информация о ТС по документам |
+| `GET /api/vehicles/{vin}/documents` | Все документы ТС для просмотра |
+| `GET /api/vehicles/{vin}/status` | Статус: `not_on_route` (не в пути), `on_time` (в пути по графику), `delayed` (в пути, задерживается) и местоположение |
+| `GET /api/vehicles/{vin}/routes` | Допуск к отправке, список маршрутов, признак `already_sent` |
+| `POST /api/vehicles/{vin}/dispatches` | Отправка на маршрут `{"route_id": "R-001"}` (201; 409 — уже отправлено) |
+| `GET /api/vehicles/{vin}/dispatches` | Журнал отправок ТС в этом приложении |
+| `GET /api/health` | Состояние БД, OCR, Ollama и моделей, мока внешней системы |
+| `GET /api/mock/{state,vehicles,routes,dispatches}` | Просмотр данных мока (только для разработки) |
+
+### Ошибки
+
+Все ошибки приложения в одном формате:
+
+```json
+{"error": {"code": "conflict", "message": "Этот скан уже сохранён (документ doc_…).", "details": {...}}}
+```
+
+| HTTP | code | Когда |
+| --- | --- | --- |
+| 404 | `not_found` | ТС, документ или маршрут не найдены |
+| 409 | `conflict` | Повтор скана или повторная отправка на маршрут |
+| 413 | `payload_too_large` | Скан больше 12 МБ |
+| 415 | `unsupported_format` | Не JPG и не PNG |
+| 422 | `validation_failed` / `unreadable_scan` / `not_eligible` | Поля не прошли проверку / на скане нет текста / ТС не допущено |
+| 502 | `bad_gateway` | Внешняя система отказала или вернула ошибку, ошибка модели |
+| 503 | `dependency_unavailable` | Ollama или OCR недоступны |
+| 503 | `busy` | Предыдущее распознавание ещё выполняется |
+| 504 | `timeout` | Распознавание или обращение к LLM не уложилось в таймаут |
+
+Таймаут распознавания не отменяет задачу: она продолжает работать, а новые скан-запросы получают 503 `busy`,
+пока она не завершится. Очередь не копится.
+
+## Структура
+
+```
+core/           вычисления без HTTP и БД: OCR, извлечение полей, клиент Ollama (core/llm.py)
+app/
+  config.py     настройки из переменных окружения
+  errors.py     ошибки API с кодами и HTTP-статусами
+  main.py       create_app(): сборка приложения
+  api/          маршруты FastAPI и схемы запросов (без логики)
+  services/     бизнес-логика: распознавание, документы, поиск, ТС, допуск, health
+  storage/      SQLite: документы и журнал отправок, миграции
+  integrations/ протокол ExternalSystem и его мок (файлы в data/mock и storage/mock_state)
+data/mock/      состояние ТС, ТО, маршруты для мока (редактируется вручную)
+web/            демо-страница поверх API (будет заменена React-приложением)
+tests/          unittest: сценарии API, ошибки и таймауты, мок, экстрактор
+scripts/        benchmark_recognition.py — замер этапов распознавания одного скана
+```
+
+Тестовые VIN в моке: `XTA217030G0123456` — допущен; `X96C41R13LEH00006` — допущен, в мок-рейсе задерживается;
+`Z8T4C1FS0N1234567` — не допущен (предрейсовая проверка и просроченное ТО).
+
+## Тесты
+
+```sh
+python -m unittest discover -s tests -t .
+```
+
+Тесты не требуют PaddleOCR и Ollama: OCR, LLM и часы подменяются заглушками (`tests/support.py`).
+
+## Замер распознавания
+
+```sh
+python scripts/benchmark_recognition.py test_data/sample.jpg СТС
+```

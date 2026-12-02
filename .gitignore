@@ -8,7 +8,7 @@ __pycache__/
 *.pyo
 
 # Рантайм-артефакты (БД, векторы, индекс)
-storage/
+/storage/
 storage_stress/
 storage_dedup/
 *.db

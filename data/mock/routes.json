@@ -1,0 +1,31 @@
+[
+  {
+    "id": "R-001",
+    "name": "Москва → Коломна",
+    "start": {"name": "Москва", "latitude": 55.7558, "longitude": 37.6176},
+    "destination": {"name": "Коломна", "latitude": 55.1028, "longitude": 38.7533},
+    "planned_minutes": 95,
+    "points": [
+      {"latitude": 55.7558, "longitude": 37.6176, "elapsed_minutes": 0},
+      {"latitude": 55.6900, "longitude": 37.8040, "elapsed_minutes": 15},
+      {"latitude": 55.5240, "longitude": 38.0200, "elapsed_minutes": 35},
+      {"latitude": 55.4270, "longitude": 38.2630, "elapsed_minutes": 55},
+      {"latitude": 55.2510, "longitude": 38.5200, "elapsed_minutes": 75},
+      {"latitude": 55.1028, "longitude": 38.7533, "elapsed_minutes": 95}
+    ]
+  },
+  {
+    "id": "R-002",
+    "name": "Москва → Тула",
+    "start": {"name": "Москва", "latitude": 55.7558, "longitude": 37.6176},
+    "destination": {"name": "Тула", "latitude": 54.1931, "longitude": 37.6173},
+    "planned_minutes": 180,
+    "points": [
+      {"latitude": 55.7558, "longitude": 37.6176, "elapsed_minutes": 0},
+      {"latitude": 55.5000, "longitude": 37.5500, "elapsed_minutes": 40},
+      {"latitude": 55.2000, "longitude": 37.5800, "elapsed_minutes": 85},
+      {"latitude": 54.8000, "longitude": 37.6000, "elapsed_minutes": 130},
+      {"latitude": 54.1931, "longitude": 37.6173, "elapsed_minutes": 180}
+    ]
+  }
+]

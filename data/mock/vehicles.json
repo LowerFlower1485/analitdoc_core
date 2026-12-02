@@ -1,0 +1,23 @@
+{
+  "XTA217030G0123456": {
+    "name": "LADA PRIORA",
+    "vehicle_type": "Легковой автомобиль",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T07:45:00+03:00", "reason": null},
+    "maintenance": {"status": "ok", "last_service_date": "2026-09-01", "next_due_date": "2027-03-01"},
+    "delay_minutes": 0
+  },
+  "X96C41R13LEH00006": {
+    "name": "KAMAZ 65115",
+    "vehicle_type": "Грузовой автомобиль",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T06:10:00+03:00", "reason": null},
+    "maintenance": {"status": "due_soon", "last_service_date": "2026-06-10", "next_due_date": "2026-12-20"},
+    "delay_minutes": 25
+  },
+  "Z8T4C1FS0N1234567": {
+    "name": "FORD TRANSIT",
+    "vehicle_type": "Грузовой фургон",
+    "pretrip_check": {"passed": false, "checked_at": "2026-12-02T07:50:00+03:00", "reason": "Предрейсовая проверка не пройдена."},
+    "maintenance": {"status": "overdue", "last_service_date": "2025-11-01", "next_due_date": "2026-11-01"},
+    "delay_minutes": 0
+  }
+}
