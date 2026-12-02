@@ -1,16 +1,19 @@
 """Проверка готовности: БД, OCR, Ollama (и наличие моделей), внешняя система."""
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from app.storage.database import Database
 from core import LLMError, OllamaLLM
 
 
 class HealthService:
-    def __init__(self, db: Database, recognition, llm: OllamaLLM, external):
+    def __init__(self, db: Database, recognition, llm: OllamaLLM, external, *,
+                 vision_llm: Optional[OllamaLLM] = None, ocr_engine: str = "paddle"):
         self.db = db
         self.recognition = recognition
         self.llm = llm
         self.external = external
+        self.vision_llm = vision_llm
+        self.ocr_engine = ocr_engine
 
     def _database(self) -> Dict[str, Any]:
         try:
@@ -21,9 +24,22 @@ class HealthService:
 
     def _ocr(self) -> Dict[str, Any]:
         state = self.recognition.ocr_status()
-        # not_loaded — нормально: PaddleOCR загружается лениво при первом распознавании
+        # not_loaded — нормально: движок загружается лениво при первом распознавании
         status = "error" if state["status"] == "unavailable" else "ok"
-        return {"status": status, "state": state["status"], **({"detail": state["detail"]} if "detail" in state else {})}
+        result = {"status": status, "engine": self.ocr_engine, "state": state["status"],
+                  **({"detail": state["detail"]} if "detail" in state else {})}
+        if self.vision_llm is not None:  # vision-движку нужна модель в Ollama
+            try:
+                models = self.vision_llm.list_models()
+            except LLMError as e:
+                return {**result, "status": "error", "detail": str(e)}
+            name = self.vision_llm.chat_model
+            available = any(m == name or m == f"{name}:latest" for m in models)
+            result["model"] = {"name": name, "available": available,
+                               "hint": None if available else f"ollama pull {name}"}
+            if not available:
+                result["status"] = "error"
+        return result
 
     def _llm(self) -> Dict[str, Any]:
         try:

@@ -50,14 +50,28 @@ MIGRATIONS = {
 
 
 class Database:
-    def __init__(self, path: Path):
-        path.parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, path: Path, *, migrate: bool = True):
         self.path = path
-        self._conn = sqlite3.connect(path, check_same_thread=False, timeout=10)
+        if migrate:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._conn = sqlite3.connect(path, check_same_thread=False, timeout=10)
+        else:
+            self._conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=rw", uri=True,
+                                         check_same_thread=False, timeout=10)
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA foreign_keys = ON")
         self._lock = threading.RLock()
-        self._migrate()
+        try:
+            self._conn.execute("PRAGMA foreign_keys = ON")
+            if migrate:
+                self._migrate()
+            else:
+                current = self._conn.execute("PRAGMA user_version").fetchone()[0]
+                expected = max(MIGRATIONS)
+                if current != expected:
+                    raise sqlite3.DatabaseError(f"Версия схемы БД {current}, ожидается {expected}.")
+        except Exception:
+            self._conn.close()
+            raise
 
     def _migrate(self) -> None:
         with self._lock:

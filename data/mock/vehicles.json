@@ -4,20 +4,161 @@
     "vehicle_type": "Легковой автомобиль",
     "pretrip_check": {"passed": true, "checked_at": "2026-12-02T07:45:00+03:00", "reason": null},
     "maintenance": {"status": "ok", "last_service_date": "2026-09-01", "next_due_date": "2027-03-01"},
-    "delay_minutes": 0
+    "tracking": {"status": "not_on_route"}
   },
   "X96C41R13LEH00006": {
     "name": "KAMAZ 65115",
     "vehicle_type": "Грузовой автомобиль",
     "pretrip_check": {"passed": true, "checked_at": "2026-12-02T06:10:00+03:00", "reason": null},
     "maintenance": {"status": "due_soon", "last_service_date": "2026-06-10", "next_due_date": "2026-12-20"},
-    "delay_minutes": 25
+    "tracking": {
+      "status": "delayed",
+      "route_id": "R-002",
+      "location": {"latitude": 55.5, "longitude": 37.55},
+      "elapsed_minutes": 40
+    }
   },
   "Z8T4C1FS0N1234567": {
     "name": "FORD TRANSIT",
     "vehicle_type": "Грузовой фургон",
     "pretrip_check": {"passed": false, "checked_at": "2026-12-02T07:50:00+03:00", "reason": "Предрейсовая проверка не пройдена."},
     "maintenance": {"status": "overdue", "last_service_date": "2025-11-01", "next_due_date": "2026-11-01"},
-    "delay_minutes": 0
+    "tracking": {"status": "not_on_route"}
+  },
+  "XTA217030G0123457": {
+    "name": "LADA PRIORA",
+    "vehicle_type": "Легковой автомобиль",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T07:45:00+03:00", "reason": null},
+    "maintenance": {"status": "ok", "last_service_date": "2026-09-01", "next_due_date": "2027-03-01"},
+    "tracking": {
+      "status": "on_time",
+      "route_id": "R-001",
+      "location": {"latitude": 55.524, "longitude": 38.02},
+      "elapsed_minutes": 35
+    }
+  },
+  "X96270500N1234501": {
+    "name": "ГАЗЕЛЬ NEXT",
+    "vehicle_type": "Грузовой фургон",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T08:00:00+03:00", "reason": null},
+    "maintenance": {"status": "ok", "last_service_date": "2026-06-18", "next_due_date": "2027-04-18"},
+    "tracking": {
+      "status": "on_time",
+      "route_id": "R-003",
+      "location": {"latitude": 55.814, "longitude": 38.228},
+      "elapsed_minutes": 35
+    }
+  },
+  "X9FKXXEEBN1234502": {
+    "name": "FORD FOCUS",
+    "vehicle_type": "Легковой автомобиль",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T08:00:00+03:00", "reason": null},
+    "maintenance": {"status": "ok", "last_service_date": "2026-06-18", "next_due_date": "2027-04-18"},
+    "tracking": {
+      "status": "delayed",
+      "route_id": "R-003",
+      "location": {"latitude": 55.916, "longitude": 39.172},
+      "elapsed_minutes": 85
+    }
+  },
+  "XW7BF4FK0N1234503": {
+    "name": "TOYOTA CAMRY",
+    "vehicle_type": "Легковой автомобиль",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T08:00:00+03:00", "reason": null},
+    "maintenance": {"status": "ok", "last_service_date": "2026-06-18", "next_due_date": "2027-04-18"},
+    "tracking": {
+      "status": "on_time",
+      "route_id": "R-004",
+      "location": {"latitude": 55.307, "longitude": 36.786},
+      "elapsed_minutes": 70
+    }
+  },
+  "XW8ZZZ61ZN1234504": {
+    "name": "VOLKSWAGEN POLO",
+    "vehicle_type": "Легковой автомобиль",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T08:00:00+03:00", "reason": null},
+    "maintenance": {"status": "ok", "last_service_date": "2026-06-18", "next_due_date": "2027-04-18"},
+    "tracking": {
+      "status": "delayed",
+      "route_id": "R-004",
+      "location": {"latitude": 55.558, "longitude": 37.224},
+      "elapsed_minutes": 35
+    }
+  },
+  "Z94C241BBN1234505": {
+    "name": "KIA RIO",
+    "vehicle_type": "Легковой автомобиль",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T08:00:00+03:00", "reason": null},
+    "maintenance": {"status": "ok", "last_service_date": "2026-06-18", "next_due_date": "2027-04-18"},
+    "tracking": {
+      "status": "on_time",
+      "route_id": "R-005",
+      "location": {"latitude": 56.326, "longitude": 36.732},
+      "elapsed_minutes": 70
+    }
+  },
+  "XWEJP81BDN1234506": {
+    "name": "KIA SPORTAGE",
+    "vehicle_type": "Легковой автомобиль",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T08:00:00+03:00", "reason": null},
+    "maintenance": {"status": "ok", "last_service_date": "2026-06-18", "next_due_date": "2027-04-18"},
+    "tracking": {
+      "status": "delayed",
+      "route_id": "R-005",
+      "location": {"latitude": 55.991, "longitude": 37.208},
+      "elapsed_minutes": 35
+    }
+  },
+  "Z8NAJL000N1234507": {
+    "name": "NISSAN TERRANO",
+    "vehicle_type": "Легковой автомобиль",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T08:00:00+03:00", "reason": null},
+    "maintenance": {"status": "ok", "last_service_date": "2026-06-18", "next_due_date": "2027-04-18"},
+    "tracking": {
+      "status": "on_time",
+      "route_id": "R-006",
+      "location": {"latitude": 54.819, "longitude": 39.31},
+      "elapsed_minutes": 145
+    }
+  },
+  "XTT316300N1234508": {
+    "name": "УАЗ ПАТРИОТ",
+    "vehicle_type": "Легковой автомобиль",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T08:00:00+03:00", "reason": null},
+    "maintenance": {"status": "ok", "last_service_date": "2026-06-18", "next_due_date": "2027-04-18"},
+    "tracking": {
+      "status": "delayed",
+      "route_id": "R-006",
+      "location": {"latitude": 55.103, "longitude": 38.753},
+      "elapsed_minutes": 95
+    }
+  },
+  "XTA219010N1234509": {
+    "name": "LADA GRANTA",
+    "vehicle_type": "Легковой автомобиль",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T08:00:00+03:00", "reason": null},
+    "maintenance": {"status": "ok", "last_service_date": "2026-06-18", "next_due_date": "2027-04-18"},
+    "tracking": {"status": "not_on_route"}
+  },
+  "X96275200N1234510": {
+    "name": "ГАЗ СОБОЛЬ",
+    "vehicle_type": "Грузовой фургон",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T08:00:00+03:00", "reason": null},
+    "maintenance": {"status": "due_soon", "last_service_date": "2026-06-18", "next_due_date": "2026-12-18"},
+    "tracking": {"status": "not_on_route"}
+  },
+  "X7L4SRAV5N1234511": {
+    "name": "RENAULT LOGAN",
+    "vehicle_type": "Легковой автомобиль",
+    "pretrip_check": {"passed": true, "checked_at": "2026-12-02T08:00:00+03:00", "reason": null},
+    "maintenance": {"status": "overdue", "last_service_date": "2026-06-18", "next_due_date": "2026-11-18"},
+    "tracking": {"status": "not_on_route"}
+  },
+  "X9FNFXXEEN1234512": {
+    "name": "FORD MONDEO",
+    "vehicle_type": "Легковой автомобиль",
+    "pretrip_check": {"passed": false, "checked_at": "2026-12-02T08:00:00+03:00", "reason": "Требуется повторная проверка тормозной системы."},
+    "maintenance": {"status": "ok", "last_service_date": "2026-06-18", "next_due_date": "2027-04-18"},
+    "tracking": {"status": "not_on_route"}
   }
 }

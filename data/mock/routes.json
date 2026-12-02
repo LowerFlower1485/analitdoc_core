@@ -27,5 +27,61 @@
       {"latitude": 54.8000, "longitude": 37.6000, "elapsed_minutes": 130},
       {"latitude": 54.1931, "longitude": 37.6173, "elapsed_minutes": 180}
     ]
+  },
+  {
+    "id": "R-003",
+    "name": "Москва → Владимир",
+    "start": {"name": "Москва", "latitude": 55.7558, "longitude": 37.6176},
+    "destination": {"name": "Владимир", "latitude": 56.129, "longitude": 40.4066},
+    "planned_minutes": 175,
+    "points": [
+      {"latitude": 55.7558, "longitude": 37.6176, "elapsed_minutes": 0},
+      {"latitude": 55.814, "longitude": 38.228, "elapsed_minutes": 35},
+      {"latitude": 55.916, "longitude": 39.172, "elapsed_minutes": 85},
+      {"latitude": 56.033, "longitude": 40.021, "elapsed_minutes": 135},
+      {"latitude": 56.129, "longitude": 40.4066, "elapsed_minutes": 175}
+    ]
+  },
+  {
+    "id": "R-004",
+    "name": "Москва → Калуга",
+    "start": {"name": "Москва", "latitude": 55.7558, "longitude": 37.6176},
+    "destination": {"name": "Калуга", "latitude": 54.5138, "longitude": 36.2612},
+    "planned_minutes": 155,
+    "points": [
+      {"latitude": 55.7558, "longitude": 37.6176, "elapsed_minutes": 0},
+      {"latitude": 55.558, "longitude": 37.224, "elapsed_minutes": 35},
+      {"latitude": 55.307, "longitude": 36.786, "elapsed_minutes": 70},
+      {"latitude": 54.881, "longitude": 36.469, "elapsed_minutes": 115},
+      {"latitude": 54.5138, "longitude": 36.2612, "elapsed_minutes": 155}
+    ]
+  },
+  {
+    "id": "R-005",
+    "name": "Москва → Тверь",
+    "start": {"name": "Москва", "latitude": 55.7558, "longitude": 37.6176},
+    "destination": {"name": "Тверь", "latitude": 56.8587, "longitude": 35.9176},
+    "planned_minutes": 145,
+    "points": [
+      {"latitude": 55.7558, "longitude": 37.6176, "elapsed_minutes": 0},
+      {"latitude": 55.991, "longitude": 37.208, "elapsed_minutes": 35},
+      {"latitude": 56.326, "longitude": 36.732, "elapsed_minutes": 70},
+      {"latitude": 56.622, "longitude": 36.319, "elapsed_minutes": 105},
+      {"latitude": 56.8587, "longitude": 35.9176, "elapsed_minutes": 145}
+    ]
+  },
+  {
+    "id": "R-006",
+    "name": "Москва → Рязань",
+    "start": {"name": "Москва", "latitude": 55.7558, "longitude": 37.6176},
+    "destination": {"name": "Рязань", "latitude": 54.6292, "longitude": 39.7364},
+    "planned_minutes": 195,
+    "points": [
+      {"latitude": 55.7558, "longitude": 37.6176, "elapsed_minutes": 0},
+      {"latitude": 55.427, "longitude": 38.263, "elapsed_minutes": 50},
+      {"latitude": 55.103, "longitude": 38.753, "elapsed_minutes": 95},
+      {"latitude": 54.819, "longitude": 39.31, "elapsed_minutes": 145},
+      {"latitude": 54.6292, "longitude": 39.7364, "elapsed_minutes": 195}
+    ]
   }
 ]

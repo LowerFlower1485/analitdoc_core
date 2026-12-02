@@ -34,8 +34,8 @@
             <option value="ЭПТС">Выписка из ЭПТС</option>
           </select>
         </label>
-        <label>Изображение JPG или PNG, до 12 МБ
-          <input type="file" name="scan" accept="image/jpeg,image/png" required>
+        <label>Изображения JPG или PNG, до 12 МБ каждое. Для СТС можно выбрать два файла: лицевую сторону и оборот
+          <input type="file" name="scans" accept="image/jpeg,image/png" multiple required>
         </label>
         <button type="submit">Распознать</button>
       </form>
@@ -45,7 +45,7 @@
     <section id="review" hidden>
       <h2 id="review-heading" tabindex="-1">Проверка полей</h2>
       <p>Сверьте поля со сканом. При необходимости внесите исправления и сохраните документ.</p>
-      <img id="scan-preview" alt="Загруженный скан документа">
+      <div id="scan-preview"></div>
       <form id="review-form">
         <div class="grid" id="review-fields"></div>
         <button type="submit">Сохранить документ</button>

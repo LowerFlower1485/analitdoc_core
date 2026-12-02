@@ -90,7 +90,7 @@ SQLite, файл `storage/analitdoc.db`, версия схемы — `PRAGMA use
 | `vin` | TEXT, индекс | Нормализованный VIN (обязателен при сохранении через API) |
 | `plate_number`, `owner_name`, `vehicle_model` | TEXT | Копии одноимённых полей для поиска (у ПТС и ЭПТС часть из них `NULL`) |
 | `fields_json` | TEXT | JSON со **всеми** полями схемы документа (отсутствующие — `null`) |
-| `scan_sha256` | TEXT, уникальный | Хеш скана. Один скан нельзя сохранить дважды (`NULL` не ограничивается) |
+| `scan_sha256` | TEXT, уникальный | Хеш скана (набора файлов). Один скан нельзя сохранить дважды (`NULL` не ограничивается) |
 | `confidence_score` | REAL | Уверенность распознавания 0..1 (если клиент передал) |
 | `search_text` | TEXT | Текст, из которого построен эмбеддинг |
 | `embedding` | BLOB | Вектор `bge-m3`, 1024 × float32; в API не отдаётся. `NULL`, если эмбеддинг не удалось построить |
@@ -114,14 +114,27 @@ SQLite, файл `storage/analitdoc.db`, версия схемы — `PRAGMA use
 
 ### `POST /api/documents/recognize` — распознавание скана
 
-Запрос `multipart/form-data`: `document_type` (`ПТС`/`СТС`/`ЭПТС`), `scan` (JPG или PNG, до 12 МБ). Ничего не сохраняет.
-Распознавание может идти до 5 минут. Если на фото два документа рядом, они распознаются по отдельности (`pages: 2`).
+Запрос `multipart/form-data`:
+
+| Поле | Описание |
+| --- | --- |
+| `document_type` | `ПТС` / `СТС` / `ЭПТС` |
+| `scans` | Файл JPG или PNG, до 12 МБ. Поле можно повторить: **СТС принимает 1–2 файла** (лицевая сторона и оборот, порядок любой), ПТС и ЭПТС — ровно один |
+
+Пример (JS): `for (const f of files) form.append('scans', f)`. Ничего не сохраняет.
+Распознавание всех файлов вместе идёт до 5 минут (общий таймаут).
+
+> **Изменение контракта.** Раньше поле называлось `scan` (один файл), в ответе был числовой `pages`.
+> Теперь поле `scans` (повторяемое), а `pages` заменён списком `files`. Остальные поля ответа и `confirm` не изменились.
 
 ```json
 {
   "document_type": "СТС",
   "detected_document_type": "СТС",
-  "pages": 1,
+  "files": [
+    { "index": 0, "filename": "front.jpg", "side": "front", "pages": 1, "lines": 42 },
+    { "index": 1, "filename": "back.jpg", "side": "back", "pages": 1, "lines": 31 }
+  ],
   "warnings": [],
   "fields": { "vin": "XTA217030G0123456", "vehicle_model": "LADA PRIORA", "...": null },
   "field_schema": { "vin": { "description": "VIN номер (17 символов...)", "anyOf": [{"type": "string"}, {"type": "null"}] }, "...": {} },
@@ -130,10 +143,15 @@ SQLite, файл `storage/analitdoc.db`, версия схемы — `PRAGMA use
 }
 ```
 
-- `fields` — все поля схемы выбранного типа (`null` у ненайденных). Показывать в форме для проверки оператором.
+- `fields` — все поля схемы выбранного типа (`null` у ненайденных), объединённые по всем файлам. Показывать в форме для проверки оператором.
 - `field_schema` — свойства JSON Schema выбранного типа: `description` — подпись поля, тип — в `type` или `anyOf` (`string`, `integer`, `number`, `array`).
-- `detected_document_type` — тип по тексту скана (`ПТС`/`СТС`/`ЭПТС`/`"Неизвестно"`). Если он не совпал с выбранным, в `warnings` приходит текст предупреждения.
-- `scan_sha256` и `confidence_score` нужно вернуть в `confirm`.
+- `files` — по одному элементу на загруженный файл, в порядке загрузки. `side` — только для СТС: `front` (есть заголовок «Свидетельство о регистрации»), `back`, `unknown`; для ПТС и ЭПТС `null`. `pages` — 2, если на одном фото два документа рядом и они распознаны по отдельности (только при PaddleOCR). `lines` — число распознанных строк.
+- `detected_document_type` — тип по тексту всех файлов (`ПТС`/`СТС`/`ЭПТС`/`"Неизвестно"`). Если он не совпал с выбранным, в `warnings` приходит текст предупреждения.
+- `warnings` — предупреждения для оператора: тип не совпал; два файла похожи на одну сторону; для СТС загружен один файл (поля с другой стороны останутся пустыми).
+- `scan_sha256` — хеш набора файлов: для одного файла — его sha256, для двух — sha256 от отсортированных хешей файлов (не зависит от порядка загрузки). Вместе с `confidence_score` возвращается в `confirm`; по нему запрещено повторное сохранение того же набора.
+- `confidence_score` — при OCR без оценок уверенности (`ANALITDOC_OCR_ENGINE=vision`) считается только по заполненности полей и валидности VIN.
+
+Ошибки: `422 validation_failed` — нет файлов, больше файлов, чем разрешено для типа (`details: {max_files, received}`), или один и тот же файл загружен дважды · `415 unsupported_format` — любой из файлов не JPG/PNG · `413 payload_too_large` — любой файл больше лимита · `422 unreadable_scan` — в файле нет текста (в сообщении указан номер файла).
 
 ### `POST /api/documents/confirm` — сохранение проверенного документа
 
@@ -200,22 +218,27 @@ SQLite, файл `storage/analitdoc.db`, версия схемы — `PRAGMA use
 ### `GET /api/vehicles/{vin}/status` — статус на маршруте
 
 Данные берутся из внешней системы. `404`, если внешняя система не знает ТС.
+В моке статус, маршрут, координаты и время в пути задаются в `tracking` в `data/mock/vehicles.json` и меняются при редактировании файла. `checked_at` отражает время запроса. Журнал отправок ведётся независимо.
 
 ```json
 {
-  "vin": "XTA217030G0123456",
-  "vehicle": { "name": "LADA PRIORA", "vehicle_type": "Легковой", "...": "сводка по документам или null, если документов нет" },
+  "vin": "XTA217030G0123457",
+  "vehicle": null,
   "status": "on_time",
   "status_label": "В пути, успевает",
   "route_id": "R-001",
-  "location": { "latitude": 55.7556, "longitude": 37.6180 },
-  "elapsed_minutes": 12.5,
+  "location": { "latitude": 55.524, "longitude": 38.02 },
+  "elapsed_minutes": 35,
   "checked_at": "2026-12-02T05:02:39+00:00"
 }
 ```
 
 `status`: `not_on_route` · `on_time` · `delayed`. Вне рейса `route_id` и `elapsed_minutes` равны `null`,
-а `location` — последнее известное место (после рейса — пункт назначения) или `null`.
+а `location` содержит последнее известное место или `null`. Поле `vehicle` содержит сводку по документам или `null`, если документов нет.
+
+### `GET /api/vehicles/on-route` — ТС на маршрутах
+
+Возвращает массив объектов в формате `GET /api/vehicles/{vin}/status`. В него входят ТС с указанным `tracking.route_id` и `tracking.status`, отличным от `not_on_route`. Сводка `vehicle` равна `null`, если у ТС нет сохранённых документов. Если подходящих ТС нет, ответ — `[]`.
 
 ### `GET /api/vehicles/{vin}/routes` — допуск и маршруты
 
@@ -256,7 +279,8 @@ SQLite, файл `storage/analitdoc.db`, версия схемы — `PRAGMA use
 ### `GET /api/health`
 
 `{"status": "ok" | "degraded", "components": {"database", "ocr", "llm", "external_system"}}`. У каждого компонента есть `status` (`ok`/`error`) и подробности.
-`ocr.state`: `not_loaded` (загрузится при первом скане — это нормально) · `ready` · `unavailable`.
+`ocr.engine`: `paddle` | `vision` (выбирается на сервере). `ocr.state`: `not_loaded` (загрузится при первом скане — это нормально) · `ready` · `unavailable`.
+При `vision` в `ocr` есть ещё `model` (`name`, `available`, `hint`): нужна ли модель загрузить в Ollama.
 `llm` содержит `reachable`, а также `chat_model` и `embedding_model` с флагом `available` (для отсутствующей — подсказка `hint`).
 
 ## 5. Формат ошибок

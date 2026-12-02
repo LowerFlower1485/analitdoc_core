@@ -13,7 +13,7 @@ from app.services.admission import evaluate
 from app.services.search import SearchService
 from app.services.vehicle_info import TYPE_ORDER, public_document, summarize
 from app.storage.dispatches import DispatchConflictError, DispatchRepository
-from app.storage.documents import DocumentRepository
+from app.storage.documents import DocumentRepository, StoredDocument
 
 logger = logging.getLogger("VehicleService")
 T = TypeVar("T")
@@ -93,9 +93,27 @@ class VehicleService:
         if tracking is None:
             raise NotFound(f"ТС с VIN {vin} не найдено во внешней системе.")
         docs = self._docs_for_vin(vin)
+        return self._status_public(tracking, docs, self.clock().isoformat())
+
+    def on_route(self) -> List[Dict[str, Any]]:
+        active = [
+            tracking for tracking in self._external_call(self.external.list_tracking)
+            if tracking.route_id and tracking.status != "not_on_route"
+        ]
+        if not active:
+            return []
+        docs_by_vin: Dict[str, List[StoredDocument]] = {tracking.vin: [] for tracking in active}
+        for doc in self.docs.list_all():
+            if doc.vin in docs_by_vin:
+                docs_by_vin[doc.vin].append(doc)
+        checked_at = self.clock().isoformat()
+        return [self._status_public(tracking, docs_by_vin[tracking.vin], checked_at) for tracking in active]
+
+    @staticmethod
+    def _status_public(tracking: Tracking, docs: List[StoredDocument], checked_at: str) -> Dict[str, Any]:
         return {
-            "vin": vin,
-            "vehicle": summarize(vin, docs) if docs else None,
+            "vin": tracking.vin,
+            "vehicle": summarize(tracking.vin, docs) if docs else None,
             "status": tracking.status,
             "status_label": STATUS_LABELS[tracking.status],
             "route_id": tracking.route_id,
@@ -104,7 +122,7 @@ class VehicleService:
                 if tracking.latitude is not None else None
             ),
             "elapsed_minutes": tracking.elapsed_minutes,
-            "checked_at": self.clock().isoformat(),
+            "checked_at": checked_at,
         }
 
     # --------------------------------------------------------------- routes

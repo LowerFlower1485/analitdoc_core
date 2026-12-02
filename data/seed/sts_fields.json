@@ -1,0 +1,114 @@
+{
+  "XTA217030G0123456": {
+    "plate_number": "А123ВС777",
+    "owner_name": "ООО «Демо Автопарк»",
+    "manufacture_year": 2016,
+    "category": "B",
+    "color": "Белый"
+  },
+  "X96C41R13LEH00006": {
+    "plate_number": "К614МР77",
+    "owner_name": "ООО «Демо Груз»",
+    "manufacture_year": 2020,
+    "category": "C",
+    "color": "Синий"
+  },
+  "Z8T4C1FS0N1234567": {
+    "plate_number": "В542НХ50",
+    "owner_name": "ООО «Демо Логистика»",
+    "manufacture_year": 2021,
+    "category": "B",
+    "color": "Серый"
+  },
+  "XTA217030G0123457": {
+    "plate_number": "А124ВС777",
+    "owner_name": "ООО «Демо Автопарк»",
+    "manufacture_year": 2016,
+    "category": "B",
+    "color": "Серебристый"
+  },
+  "X96270500N1234501": {
+    "plate_number": "Т324МХ750",
+    "owner_name": "ООО «Демо Груз»",
+    "manufacture_year": 2022,
+    "category": "B",
+    "color": "Чёрный"
+  },
+  "X9FKXXEEBN1234502": {
+    "plate_number": "Т325МХ750",
+    "owner_name": "ООО «Демо Логистика»",
+    "manufacture_year": 2022,
+    "category": "B",
+    "color": "Красный"
+  },
+  "XW7BF4FK0N1234503": {
+    "plate_number": "Т326МХ750",
+    "owner_name": "ООО «Демо Автопарк»",
+    "manufacture_year": 2022,
+    "category": "B",
+    "color": "Белый"
+  },
+  "XW8ZZZ61ZN1234504": {
+    "plate_number": "Т327МХ750",
+    "owner_name": "ООО «Демо Груз»",
+    "manufacture_year": 2022,
+    "category": "B",
+    "color": "Синий"
+  },
+  "Z94C241BBN1234505": {
+    "plate_number": "Т328МХ750",
+    "owner_name": "ООО «Демо Логистика»",
+    "manufacture_year": 2022,
+    "category": "B",
+    "color": "Серый"
+  },
+  "XWEJP81BDN1234506": {
+    "plate_number": "Т329МХ750",
+    "owner_name": "ООО «Демо Автопарк»",
+    "manufacture_year": 2022,
+    "category": "B",
+    "color": "Серебристый"
+  },
+  "Z8NAJL000N1234507": {
+    "plate_number": "Т330МХ750",
+    "owner_name": "ООО «Демо Груз»",
+    "manufacture_year": 2022,
+    "category": "B",
+    "color": "Чёрный"
+  },
+  "XTT316300N1234508": {
+    "plate_number": "Т331МХ750",
+    "owner_name": "ООО «Демо Логистика»",
+    "manufacture_year": 2022,
+    "category": "B",
+    "color": "Красный"
+  },
+  "XTA219010N1234509": {
+    "plate_number": "Т332МХ750",
+    "owner_name": "ООО «Демо Автопарк»",
+    "manufacture_year": 2022,
+    "category": "B",
+    "color": "Белый"
+  },
+  "X96275200N1234510": {
+    "plate_number": "Т333МХ750",
+    "owner_name": "ООО «Демо Груз»",
+    "manufacture_year": 2022,
+    "category": "B",
+    "color": "Синий"
+  },
+  "X7L4SRAV5N1234511": {
+    "plate_number": "Т334МХ750",
+    "owner_name": "ООО «Демо Логистика»",
+    "manufacture_year": 2022,
+    "category": "B",
+    "color": "Серый"
+  },
+  "X9FNFXXEEN1234512": {
+    "plate_number": "Т335МХ750",
+    "owner_name": "ООО «Демо Автопарк»",
+    "manufacture_year": 2022,
+    "category": "B",
+    "color": "Серебристый"
+  }
+}
