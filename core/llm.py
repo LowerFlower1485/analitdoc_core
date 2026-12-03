@@ -59,6 +59,7 @@ class OllamaLLM:
             self._client.chat, self.chat_model,
             model=self.chat_model,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            think=False,
             format=schema,
             options={"temperature": 0.0, "num_predict": self.max_output_tokens},
             keep_alive="30m",
