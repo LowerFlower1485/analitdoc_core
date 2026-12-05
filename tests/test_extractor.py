@@ -71,3 +71,50 @@ class ExtractorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EptsVisionFormatsTest(unittest.TestCase):
+    """Форматы ответа vision-OCR (HTML-таблицы, markdown, подпись и значение на разных строках)."""
+
+    def _parse(self, answer):
+        from core import VisionOCREngine
+        from core.extractor import detect_document_type, parse_epts_fastpath
+        lines = VisionOCREngine.group_lines(
+            [{"text": t, "page": 0} for t in VisionOCREngine.parse_answer(answer)])
+        self.assertEqual(detect_document_type(lines), "ЭПТС")
+        return parse_epts_fastpath(lines)
+
+    def test_html_table(self):
+        f = self._parse(
+            "ВЫПИСКА ИЗ ЭЛЕКТРОННОГО ПАСПОРТА ТРАНСПОРТНОГО СРЕДСТВА\n"
+            "<table><tr><td>Идентификационный номер (VIN)</td><td>" + ALLOWED_VIN + "</td></tr>"
+            "<tr><td>Марка</td><td>LADA</td><td>Год изготовления</td><td>2021</td></tr>"
+            "<tr><td>Рабочий объём</td><td>1596 см&sup3;</td></tr></table>")
+        self.assertEqual((f["vin"], f["vehicle_model"], f["manufacture_year"], f["engine_volume_cm3"]),
+                         (ALLOWED_VIN, "LADA", 2021, 1596))
+
+    def test_markdown_bold_and_colon(self):
+        f = self._parse(
+            "# Выписка из электронного паспорта\n- **Идентификационный номер (VIN):** " + ALLOWED_VIN +
+            "\n- **Цвет:** белый\n**Статус:** действующий")
+        self.assertEqual((f["vin"], f["color"], f["status"]), (ALLOWED_VIN, "белый", "действующий"))
+
+    def test_label_and_value_on_separate_lines(self):
+        f = self._parse(
+            "ВЫПИСКА ИЗ ЭЛЕКТРОННОГО ПАСПОРТА\nИдентификационный номер (VIN)\n" + ALLOWED_VIN +
+            "\nЦвет\nЧерный\nЭкологический класс\nПятый")
+        self.assertEqual((f["vin"], f["color"], f["eco_class"]), (ALLOWED_VIN, "Черный", "Пятый"))
+
+    def test_numbered_labels(self):
+        f = self._parse("ВЫПИСКА ИЗ ЭЛЕКТРОННОГО ПАСПОРТА\n| 1. Марка | LADA |\n| 12) Цвет | Белый |\n| 3 Год изготовления | 2021 |")
+        self.assertEqual((f["vehicle_model"], f["color"], f["manufacture_year"]), ("LADA", "Белый", 2021))
+
+    def test_paddle_style_rows_unchanged(self):
+        """Строки в формате Paddle («подпись | значение») разбираются так же, как раньше."""
+        from core.extractor import parse_epts_fastpath
+        f = parse_epts_fastpath(["N 164301000121588", "Статус | действующий", "Марка | LADA | Цвет | Белый",
+                                 "Номер шасси | отсутствует", "Год изготовления | 2021", "Заголовок раздела",
+                                 "Номер двигателя | 21126 1234567"])
+        self.assertEqual((f["statement_number"], f["status"], f["color"], f["chassis_number"],
+                          f["manufacture_year"], f["engine_number"]),
+                         ("164301000121588", "действующий", "Белый", None, 2021, "21126 1234567"))

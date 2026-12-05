@@ -227,7 +227,8 @@ _FLOAT_FIELDS = {"power_kw"}
 
 def _match_label(token: str) -> Optional[str]:
     """Возвращает имя поля, если токен является подписью (label) в ЭПТС."""
-    norm = _normalize_key(token)
+    # нумерация строк в выписке («12. Цвет», «3) Марка») не должна мешать распознаванию подписи
+    norm = _normalize_key(re.sub(r"^\s*\d{1,2}(?:\.\d+)*\s*[.)]\s*|^\s*\d{1,2}\s+(?=[A-Za-zА-Яа-я])", "", token))
     if not norm:
         return None
     for field, keys in _EPTS_LABELS.items():
@@ -235,6 +236,11 @@ def _match_label(token: str) -> Optional[str]:
             if norm == key or norm.startswith(key):
                 return field
     return None
+
+
+def is_epts_label(token: str) -> bool:
+    """Является ли текст подписью поля ЭПТС (используется движками OCR при сборке строк)."""
+    return _match_label(token) is not None
 
 
 def _clean_value(v: str) -> Optional[str]:
